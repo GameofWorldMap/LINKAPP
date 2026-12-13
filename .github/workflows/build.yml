@@ -22,7 +22,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 2; versionName '0.2' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 3; versionName '0.3' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -66,39 +66,66 @@ jobs:
 
           public class Main extends Activity {
             TextView info;
+            EditText name, on, off;
             public void onCreate(Bundle b) {
               super.onCreate(b);
               LinearLayout box = new LinearLayout(this);
               box.setOrientation(LinearLayout.VERTICAL);
-              box.setPadding(40, 120, 40, 40);
+              box.setPadding(40, 100, 40, 40);
               info = new TextView(this);
-              info.setTextSize(18);
+              info.setTextSize(17);
               box.addView(info);
-              button(box, "1. Bật quyền Trợ năng", () ->
-                  startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-              button(box, "2. Add app nguồn", this::pick);
-              button(box, "3. Đọc % pin", () -> {
-                String pkg = prefs().getString("pkg", null);
-                if (Reader.self == null) toast("Chưa bật quyền Trợ năng");
-                else if (pkg == null) toast("Chưa chọn app");
-                else Reader.self.read(pkg);
+              button(box, "Bật quyền Trợ năng", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+              button(box, "Add app điện mặt trời", () -> pick("pkg", "name"));
+              button(box, "Add app công tắc", () -> pick("swPkg", "swName"));
+              name = field(box, "Tên công tắc", prefs().getString("device", "Đồi tùng"), 1);
+              on = field(box, "Bật khi pin từ (%)", "" + prefs().getInt("on", 98), 2);
+              off = field(box, "Tắt khi pin còn (%)", "" + prefs().getInt("off", 90), 2);
+              button(box, "Chạy tự động (5 phút/lần)", () -> {
+                if (Reader.self == null) { toast("Chưa bật quyền Trợ năng"); return; }
+                if (prefs().getString("pkg", null) == null || prefs().getString("swPkg", null) == null) { toast("Chưa chọn đủ 2 app"); return; }
+                int a, z;
+                try { a = Integer.parseInt(on.getText().toString()); z = Integer.parseInt(off.getText().toString()); }
+                catch (NumberFormatException e) { toast("Nhập số cho 2 mức pin"); return; }
+                if (z >= a || a > 100) { toast("Mức tắt phải thấp hơn mức bật, tối đa 100"); return; }
+                prefs().edit().putString("device", name.getText().toString().trim()).putInt("on", a).putInt("off", z).putBoolean("auto", true).apply();
+                Reader.self.start();
               });
-              setContentView(box);
+              button(box, "Dừng", () -> {
+                prefs().edit().putBoolean("auto", false).apply();
+                if (Reader.self != null) Reader.self.stop();
+                toast("Đã dừng. Kiểm tra bơm và tự tắt nếu đang bật.");
+                onResume();
+              });
+              ScrollView scroll = new ScrollView(this);
+              scroll.addView(box);
+              setContentView(scroll);
             }
             protected void onResume() {
               super.onResume();
-              info.setText("App nguồn: " + prefs().getString("name", "chưa chọn")
+              info.setText("Điện: " + prefs().getString("name", "chưa chọn") + " | Công tắc: " + prefs().getString("swName", "chưa chọn")
+                  + "\nTự động: " + (prefs().getBoolean("auto", false) ? "đang chạy" : "đã dừng")
                   + "\n" + prefs().getString("result", ""));
             }
             SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
             void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+            EditText field(LinearLayout box, String label, String value, int type) {
+              TextView t = new TextView(this);
+              t.setText(label);
+              box.addView(t);
+              EditText e = new EditText(this);
+              e.setInputType(type);
+              e.setText(value);
+              box.addView(e);
+              return e;
+            }
             void button(LinearLayout box, String text, Runnable r) {
               Button x = new Button(this);
               x.setText(text);
               x.setOnClickListener(v -> r.run());
               box.addView(x);
             }
-            void pick() {
+            void pick(String key, String label) {
               PackageManager pm = getPackageManager();
               List<ResolveInfo> apps = pm.queryIntentActivities(
                   new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
@@ -106,8 +133,7 @@ jobs:
               String[] names = new String[apps.size()];
               for (int i = 0; i < names.length; i++) names[i] = apps.get(i).loadLabel(pm).toString();
               new AlertDialog.Builder(this).setTitle("Chọn app").setItems(names, (d, i) -> {
-                prefs().edit().putString("pkg", apps.get(i).activityInfo.packageName)
-                    .putString("name", names[i]).remove("result").apply();
+                prefs().edit().putString(key, apps.get(i).activityInfo.packageName).putString(label, names[i]).apply();
                 onResume();
               }).show();
             }
@@ -115,8 +141,8 @@ jobs:
           EOF
           cat > app/src/main/java/vn/botbom/Reader.java <<'EOF'
           package vn.botbom;
-          import android.accessibilityservice.AccessibilityService;
-          import android.content.Intent;
+          import android.accessibilityservice.*;
+          import android.content.*;
           import android.graphics.*;
           import android.os.*;
           import android.view.Display;
@@ -126,86 +152,155 @@ jobs:
           import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
           import java.text.*;
           import java.util.*;
+          import java.util.function.Consumer;
           import java.util.regex.*;
 
           public class Reader extends AccessibilityService {
             static Reader self;
-            protected void onServiceConnected() { self = this; }
-            public boolean onUnbind(Intent i) { self = null; return false; }
+            final Handler h = new Handler(Looper.getMainLooper());
+            int run = 0;
+            protected void onServiceConnected() { self = this; if (prefs().getBoolean("auto", false)) start(); }
+            public boolean onUnbind(Intent i) { stop(); self = null; return false; }
             public void onAccessibilityEvent(AccessibilityEvent e) {}
             public void onInterrupt() {}
-
-            void read(String pkg) {
+            SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
+            void stop() { run++; h.removeCallbacksAndMessages(null); }
+            void start() { stop(); cycle(run); }
+            void later(int id, int ms, Runnable r) { h.postDelayed(() -> { if (id == run) r.run(); }, ms); }
+            static String norm(String s) {
+              return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
+                  .toLowerCase(Locale.ROOT).replace('đ', 'd');
+            }
+            boolean showing(String pkg) {
+              AccessibilityNodeInfo root = getRootInActiveWindow();
+              return root != null && pkg.contentEquals(String.valueOf(root.getPackageName()));
+            }
+            // Mo app, doi, chup va OCR. next nhan null neu loi.
+            void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) {
               Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
-              if (open == null) { done("Không mở được app"); return; }
+              if (open == null) { next.accept(null); return; }
               startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-              Handler h = new Handler(Looper.getMainLooper());
-              h.postDelayed(() -> refresh(pkg), 6000);
-              h.postDelayed(() -> shoot(pkg), 16000);
-            }
-            void refresh(String pkg) {
-              AccessibilityNodeInfo root = getRootInActiveWindow();
-              if (root == null || !pkg.contentEquals(String.valueOf(root.getPackageName()))) return;
-              android.util.DisplayMetrics m = getResources().getDisplayMetrics();
-              Path p = new Path();
-              p.moveTo(m.widthPixels / 2f, m.heightPixels * 0.3f);
-              p.lineTo(m.widthPixels / 2f, m.heightPixels * 0.75f);
-              dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
-                  .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, 400))
-                  .build(), null, null);
-            }
-            void shoot(String pkg) {
-              AccessibilityNodeInfo root = getRootInActiveWindow();
-              if (root == null || !pkg.contentEquals(String.valueOf(root.getPackageName()))) {
-                done("App nguồn không ở trên màn hình"); return;
-              }
-              takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
-                public void onSuccess(ScreenshotResult r) {
-                  Bitmap bmp = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace())
-                      .copy(Bitmap.Config.ARGB_8888, false);
-                  r.getHardwareBuffer().close();
-                  TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                      .process(InputImage.fromBitmap(bmp, 0))
-                      .addOnSuccessListener(t -> done(find(t)))
-                      .addOnFailureListener(e -> done("Lỗi OCR: " + e.getMessage()));
-                }
-                public void onFailure(int code) { done("Không chụp được màn hình, mã " + code); }
+              if (refresh) later(id, 6000, () -> {
+                if (!showing(pkg)) return;
+                android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+                Path p = new Path();
+                p.moveTo(m.widthPixels / 2f, m.heightPixels * 0.3f);
+                p.lineTo(m.widthPixels / 2f, m.heightPixels * 0.75f);
+                gesture(p, 400);
+              });
+              later(id, refresh ? 16000 : 9000, () -> {
+                if (!showing(pkg)) { next.accept(null); return; }
+                takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+                  public void onSuccess(ScreenshotResult r) {
+                    Bitmap bmp = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace()).copy(Bitmap.Config.ARGB_8888, false);
+                    r.getHardwareBuffer().close();
+                    TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bmp, 0))
+                        .addOnSuccessListener(t -> {
+                          if (id != run) return;
+                          List<Text.Line> lines = new ArrayList<>();
+                          for (Text.TextBlock b : t.getTextBlocks()) lines.addAll(b.getLines());
+                          next.accept(lines);
+                        })
+                        .addOnFailureListener(e -> { if (id == run) next.accept(null); });
+                  }
+                  public void onFailure(int code) { if (id == run) next.accept(null); }
+                });
               });
             }
-            static boolean isKey(String s) {
-              String n = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
-                  .toLowerCase(Locale.ROOT).replace("pin mat troi", "");
-              return n.matches(".*\\b(pin|battery|capacity|soc|ac quy)\\b.*");
+            void gesture(Path p, int ms) {
+              dispatchGesture(new GestureDescription.Builder()
+                  .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), null, null);
             }
-            static String find(Text text) {
-              List<Text.Line> lines = new ArrayList<>();
-              for (Text.TextBlock b : text.getTextBlocks()) lines.addAll(b.getLines());
-              String best = null;
+            // % pin, -1 neu khong doc duoc hoac du lieu cu hon 15 phut
+            static int battery(List<Text.Line> lines) {
+              if (lines == null) return -1;
+              StringBuilder all = new StringBuilder();
+              for (Text.Line l : lines) all.append(l.getText()).append('\n');
+              Matcher t = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})\\s*(\\d{2}:\\d{2}:\\d{2})").matcher(all);
+              if (!t.find()) return -1;
+              try {
+                long age = System.currentTimeMillis()
+                    - new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).parse(t.group(1) + " " + t.group(2)).getTime();
+                if (Math.abs(age) > 15 * 60000) return -1;
+              } catch (ParseException e) { return -1; }
+              int best = -1;
               double bestD = Double.MAX_VALUE;
               for (Text.Line l : lines) {
                 Matcher m = Pattern.compile("(\\d{1,3})\\s*%").matcher(l.getText());
                 Rect a = l.getBoundingBox();
                 while (a != null && m.find()) {
-                  if (Integer.parseInt(m.group(1)) > 100) continue;
+                  int v = Integer.parseInt(m.group(1));
+                  if (v > 100) continue;
                   for (Text.Line k : lines) {
                     Rect c = k.getBoundingBox();
-                    if (c == null || !isKey(k.getText())) continue;
-                    double h = Math.max(1, a.height());
-                    double dy = Math.abs(c.centerY() - a.centerY()) / h;
-                    double dx = Math.abs(c.centerX() - a.centerX()) / h;
-                    double d = k == l ? 0 : dy + dx * 0.3;
-                    if (dy <= 4 && d < bestD) { bestD = d; best = m.group(1); }
+                    String n = norm(k.getText()).replace("pin mat troi", "");
+                    if (c == null || !n.matches(".*\\b(pin|battery|capacity|soc|ac quy)\\b.*")) continue;
+                    double u = Math.max(1, a.height());
+                    double dy = Math.abs(c.centerY() - a.centerY()) / u;
+                    double d = k == l ? 0 : dy + Math.abs(c.centerX() - a.centerX()) / u * 0.3;
+                    if (dy <= 4 && d < bestD) { bestD = d; best = v; }
                   }
                 }
               }
-              Matcher time = Pattern.compile("\\d{4}-\\d{2}-\\d{2}\\s*\\d{2}:\\d{2}:\\d{2}").matcher(text.getText());
-              String stamp = time.find() ? "\nDữ liệu cập nhật: " + time.group() : "\nKhông thấy giờ dữ liệu";
-              return (best == null ? "Không tìm thấy % pin" : "Pin: " + best + "%") + stamp;
+              return best;
             }
-            void done(String s) {
+            Rect device(List<Text.Line> lines) {
+              if (lines == null) return null;
+              String want = norm(prefs().getString("device", "Đồi tùng"));
+              for (Text.Line l : lines) if (norm(l.getText()).trim().equals(want)) return l.getBoundingBox();
+              return null;
+            }
+            // 1 = dang bat, 0 = dang tat, -1 = khong ro
+            static int state(List<Text.Line> lines, Rect name) {
+              if (name == null) return -1;
+              for (Text.Line l : lines) {
+                Rect c = l.getBoundingBox();
+                if (c == null || c.centerY() <= name.centerY() || c.centerY() - name.centerY() > name.height() * 3
+                    || Math.abs(c.left - name.left) > name.height() * 2) continue;
+                String n = norm(l.getText());
+                if (n.contains("dang bat")) return 1;
+                if (n.contains("dang tat")) return 0;
+              }
+              return -1;
+            }
+            void cycle(int id) {
+              look(id, prefs().getString("pkg", ""), true, lines -> {
+                int pin = battery(lines);
+                boolean mine = prefs().getBoolean("mine", false);
+                String head = pin < 0 ? "Không đọc được pin mới" : "Pin " + pin + "%";
+                if (pin >= 0 && pin >= prefs().getInt("on", 98)) set(id, 1, head);
+                else if (mine && (pin < 0 || pin <= prefs().getInt("off", 90))) set(id, 0, head);
+                else finish(id, head + ": giữ nguyên");
+              });
+            }
+            void set(int id, int want, String head) {
+              String pkg = prefs().getString("swPkg", "");
+              look(id, pkg, false, lines -> {
+                Rect r = device(lines);
+                int now = state(lines, r);
+                if (now < 0) { finish(id, head + ": không thấy công tắc hoặc mất kết nối. Kiểm tra bơm!"); return; }
+                if (now == want) {
+                  if (want == 0) prefs().edit().putBoolean("mine", false).apply();
+                  finish(id, head + ": bơm đã " + (want == 1 ? "bật" : "tắt") + " sẵn");
+                  return;
+                }
+                if (!showing(pkg)) { finish(id, head + ": app công tắc bị che"); return; }
+                if (want == 1) prefs().edit().putBoolean("mine", true).apply();
+                Path p = new Path();
+                p.moveTo(r.centerX(), r.centerY());
+                gesture(p, 80);
+                look(id, pkg, false, after -> {
+                  boolean ok = state(after, device(after)) == want;
+                  if (ok && want == 0) prefs().edit().putBoolean("mine", false).apply();
+                  finish(id, head + (ok ? ": đã " + (want == 1 ? "BẬT" : "TẮT") + " bơm" : ": đã bấm nhưng chưa chắc. Kiểm tra bơm!"));
+                });
+              });
+            }
+            void finish(int id, String s) {
               String now = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
-              getSharedPreferences("bot", MODE_PRIVATE).edit().putString("result", s + " (đọc lúc " + now + ")").apply();
+              prefs().edit().putString("result", now + " " + s).apply();
               startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+              later(id, 5 * 60000, () -> cycle(id));
             }
           }
           EOF
