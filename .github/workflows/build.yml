@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 24; versionName '2.4' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 25; versionName '2.5' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -149,8 +149,13 @@ jobs:
               LinearLayout box = new LinearLayout(this);
               box.setOrientation(LinearLayout.VERTICAL);
               box.setPadding(30, 90, 30, 30);
-              text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + "Tự động: " + (Reader.self != null && Reader.self.running ? "đang chạy" : "đã dừng") + "\n" + prefs().getString("result", ""));
-              button(box, "Bật quyền Trợ năng", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+              text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + "Tự động: " + (Reader.self != null && Reader.self.running ? "đang chạy" : "đã dừng") + (prefs().getString("result", "").startsWith("Lỗi") ? "\n" + prefs().getString("result", "") : ""));
+              button(box, "Bật quyền Trợ năng", () -> new AlertDialog.Builder(this).setTitle("Bật quyền Trợ năng")
+                  .setMessage("Nếu bị chặn: Cài đặt → Ứng dụng → Bot Bơm → ⋮ → Cho phép cài đặt bị hạn chế, rồi quay lại bật Trợ năng.")
+                  .setPositiveButton("Mở Trợ năng", (a, b) -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                  .setNegativeButton("Cài đặt/Ứng dụng/Bot Bơm", (a, b) -> startActivity(new Intent(
+                      Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName()))))
+                  .show());
               button(box, "+ Tạo nhóm", () -> {
                 JSONObject g = new JSONObject();
                 put(g, "targets", new JSONArray());
@@ -176,6 +181,13 @@ jobs:
               JSONArray t = g.optJSONArray("targets");
               text(box, "━━ NHÓM " + (i + 1) + (g.optBoolean("active", true) ? " (đang chọn chạy)" : " (đã dừng)") + " ━━\nNguồn: " + g.optString("app", "chưa chọn"));
               text(box, "🕒 " + prefs().getString("status:" + g.optString("gid"), "Chưa cập nhật"));
+              // Ket qua thao tac cua cac thiet bi thuoc nhom nay
+              Set<String> notes = new LinkedHashSet<>();
+              JSONArray own = g.optJSONArray("rules");
+              for (String row : prefs().getString("result", "").split("\n"))
+                for (int k = 0; k < own.length(); k++)
+                  if (row.startsWith(own.optJSONObject(k).optString("dev") + ": ")) notes.add(row);
+              if (!notes.isEmpty()) text(box, String.join("\n", notes));
               board(box, g);
               TableLayout cyc = table(box);
               cell(cyc, "Chu kỳ quét (phút)", g, "every", 5);
