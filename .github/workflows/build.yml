@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 16; versionName '1.6' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 18; versionName '1.8' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -136,13 +136,10 @@ jobs:
                 JSONObject g = groups.optJSONObject(i);
                 JSONArray t = g.optJSONArray("rules");
                       if (!g.optBoolean("active", true) || !g.has("pkg") || t.length() == 0) continue;
-                      int ev = g.optInt("every", 0), eo = g.optInt("everyOut", 0);
-                      if (ev < 2 || ev > 180 || eo < 2 || eo > 360) return "Phút kiểm tra: trong khung 2-180, ngoài khung 2-360";
-                int f = g.optInt("from", -1), to = g.optInt("to", -1);
-                if (f < 0 || f > 23 || to < 0 || to > 23) return "Giờ từ 0 đến 23";
+                      int ev = g.optInt("every", 0);
+                      if (ev < 2 || ev > 360) return "Chu kỳ quét: từ 2 đến 360 phút";
                 for (int j = 0; j < t.length(); j++) {
                   JSONObject d = t.optJSONObject(j);
-                  if ((d.optInt("pump") > 0) != (d.optInt("rest") > 0)) return "Nhập cả phút bơm và phút nghỉ, hoặc để 0 cả hai";
                 }
               }
               return null;
@@ -178,8 +175,7 @@ jobs:
               text(box, "━━ NHÓM " + (i + 1) + (g.optBoolean("active", true) ? " (đang chọn chạy)" : " (đã dừng)") + " ━━\nNguồn: " + g.optString("app", "chưa chọn"));
               text(box, "🕒 " + prefs().getString("status:" + g.optString("gid"), "Chưa cập nhật"));
               TableLayout cyc = table(box);
-              cell(cyc, "Chu kỳ trong khung (phút)", g, "every", 5);
-              cell(cyc, "Chu kỳ ngoài khung (phút)", g, "everyOut", 30);
+              cell(cyc, "Chu kỳ quét (phút)", g, "every", 5);
               button(box, "Chọn app nguồn", () -> pick((pkg, app) -> { put(g, "pkg", pkg); put(g, "app", app); }));
                 if (g.has("pkg")) button(box, "Thẻ nguồn (" + cards(g.optString("pkg")).length() + ")", () -> setup(g.optString("pkg")));
                 button(box, "+ Thêm app đích", () -> pick((pkg, app) -> {
@@ -211,9 +207,6 @@ jobs:
                 button(box, "+ Liên kết thẻ", () -> link(g));
               button(box, "Xóa nhóm", () -> { keep(); groups.remove(i); savers.clear(); keep(); if (!complete()) halt(); render(); });
                 TableLayout c = table(box);
-                cell(c, "Khung giờ từ", g, "from", 9);
-                cell(c, "Đến giờ", g, "to", 15);
-                cell(c, "Ngoài khung cấm bật (1 = có)", g, "only", 0);
                 cell(c, "Trễ giữa các đích (giây)", g, "delay", 10);
               LinearLayout row = new LinearLayout(this);
               box.addView(row);
@@ -333,14 +326,14 @@ jobs:
               int found = list.length();
               for (int i = 0; i < found + 2; i++) {
                 JSONObject c = i < found ? list.optJSONObject(i) : new JSONObject();
-                boolean number = i < found ? !c.optString("unit").isEmpty() : i == found;
+                
                 CheckBox box = new CheckBox(this);
-                box.setText((i >= found ? "Thêm tay: " : "#" + (i + 1) + " ") + (number ? "Thẻ số liệu " : "Thẻ thiết bị ") + c.optString("now"));
+                box.setText((i >= found ? "Thêm tay " : "#" + (i + 1) + " ") + c.optString("now"));
                 box.setChecked(i < found);
                 v.addView(box); on.add(box);
                 names.add(input(v, "Tên đúng như trên màn hình", c.optString("name")));
-                EditText u = input(v, "Đơn vị: %, kW, W, V...", c.optString("unit", number ? "%" : ""));
-                u.setVisibility(number ? 0 : 8);
+                EditText u = input(v, "Đơn vị số liệu: %, kW, W, V (thiết bị: bỏ trống)", c.optString("unit"));
+                
                 units.add(u);
               }
               dialog("Chọn thẻ", v, () -> {
@@ -354,6 +347,8 @@ jobs:
                   out.put(c);
                 }
                 prefs().edit().putString("cards:" + pkg, out.toString()).apply();
+                for (int i = 0; i < on.size(); i++)
+                  if (on.get(i).isChecked() && names.get(i).getText().toString().trim().isEmpty()) { toast("Thẻ chưa có tên nên không được lưu"); break; }
                 render();
               }, () -> {
                 if (from.equals("found:") && Reader.self != null && Reader.self.resume && complete()) {
@@ -370,7 +365,7 @@ jobs:
               JSONArray a = cards(g.optString("pkg")), t = g.optJSONArray("targets");
               for (int i = 0; i < a.length(); i++) {
                 JSONObject c = a.optJSONObject(i);
-                if (c.optString("unit").isEmpty()) continue;
+                
                 src.add(c); srcNames.add("#" + (i + 1) + " " + c.optString("name") + " (" + c.optString("unit") + ")");
               }
               for (int j = 0; j < t.length(); j++) {
@@ -378,20 +373,40 @@ jobs:
                 JSONArray b = cards(d.optString("pkg"));
                 for (int i = 0; i < b.length(); i++) {
                   JSONObject c = b.optJSONObject(i);
-                  if (!c.optString("unit").isEmpty()) continue;
+                  
                   dst.add(c); dstPkg.add(d.optString("pkg"));
                   dstNames.add("#" + (i + 1) + " " + c.optString("name") + " - " + d.optString("app"));
                 }
               }
-              if (src.isEmpty() || dst.isEmpty()) { toast("Cần thẻ số liệu ở app nguồn và thẻ thiết bị ở app đích"); return; }
+              if (src.isEmpty() || dst.isEmpty()) { toast("Cần lưu thẻ ở cả app nguồn và app đích"); return; }
               LinearLayout v = column();
+              text(v, "Thẻ nguồn · Điều kiện");
               Spinner from = spin(v, srcNames), op = spin(v, Arrays.asList(">=", "<="));
               EditText val = input(v, "Ngưỡng, ví dụ 50", "");
               val.setInputType(8194);
+              text(v, "Thao tác · Thẻ đích");
               Spinner act = spin(v, Arrays.asList("BẬT", "TẮT")), to = spin(v, dstNames);
-              EditText total = input(v, "Tổng phút/ngày (bỏ trống = không hạn)", ""),
-                  pump = input(v, "Phút bơm mỗi đợt (tùy chọn)", ""), rest = input(v, "Phút nghỉ (tùy chọn)", "");
-              total.setInputType(2); pump.setInputType(2); rest.setInputType(2);
+              TextView preview = new TextView(this);
+              preview.setTextSize(18);
+              v.addView(preview);
+              Runnable show = () -> preview.setText("Nếu " + from.getSelectedItem() + " " + op.getSelectedItem() + " "
+                  + val.getText() + src.get(Math.max(0, from.getSelectedItemPosition())).optString("unit")
+                  + " → " + act.getSelectedItem() + " " + to.getSelectedItem());
+              for (Spinner x : new Spinner[] {from, op, act, to})
+                x.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                  public void onItemSelected(AdapterView<?> a1, android.view.View a2, int a3, long a4) { show.run(); }
+                  public void onNothingSelected(AdapterView<?> a1) {}
+                });
+              val.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence q, int a1, int a2, int a3) {}
+                public void onTextChanged(CharSequence q, int a1, int a2, int a3) { show.run(); }
+                public void afterTextChanged(android.text.Editable q) {}
+              });
+                  text(v, "Thời gian chạy mỗi lần (phút, 0 = không giới hạn)");
+              EditText pump = input(v, "", "0");
+              text(v, "Thời gian tắt giữa lần chạy (phút)");
+              EditText rest = input(v, "", "0");
+              pump.setInputType(2); rest.setInputType(2);
               dialog("Liên kết thẻ", v, () -> {
                 JSONObject r = new JSONObject(), c = src.get(from.getSelectedItemPosition());
                 int d = to.getSelectedItemPosition();
@@ -399,12 +414,11 @@ jobs:
                   put(r, "val", Double.parseDouble(val.getText().toString().replace(',', '.')));
                 } catch (NumberFormatException x) { toast("Chưa nhập ngưỡng"); return; }
                 int pm = num(pump), rs = num(rest);
-                if ((pm > 0) != (rs > 0)) { toast("Nhập cả phút bơm và phút nghỉ, hoặc bỏ trống cả hai"); return; }
                 put(r, "src", c.optString("name")); put(r, "unit", c.optString("unit"));
                 put(r, "op", op.getSelectedItem()); put(r, "act", act.getSelectedItemPosition() == 0 ? 1 : 0);
                 put(r, "pkg", dstPkg.get(d)); put(r, "dev", dst.get(d).optString("name"));
                 put(r, "page", c.optInt("page")); put(r, "dpage", dst.get(d).optInt("page"));
-                put(r, "total", num(total)); put(r, "pump", pm); put(r, "rest", rs);
+                put(r, "pump", pm); put(r, "rest", rs);
                 g.optJSONArray("rules").put(r);
                 keep(); render();
               }, () -> {});
@@ -749,16 +763,38 @@ jobs:
                     pen.setStyle(Paint.Style.STROKE);
                     c.drawRect(b, pen);
                     pen.setStyle(Paint.Style.FILL);
-                    c.drawText("#" + (i + 1) + " " + o.optString("name"), b.left + 8, b.top + 56, pen);
+                    c.drawCircle(b.right, b.bottom, 28, pen);
+                  c.drawText("#" + (i + 1) + " " + o.optString("name") + " " + o.optString("unit"), b.left, b.top - 8, pen);
                   }
                 }
               };
+              final int[] drag = {-1, 0, 0, 0}; // the dang keo, che do, x, y
               image.setOnTouchListener((view, e) -> {
-                if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
-                  org.json.JSONObject o = card(lines, (int) e.getRawX(), (int) e.getRawY(), bmp.getWidth(), bmp.getHeight(), page);
-                  if (o != null) picked.add(o);
-                  view.invalidate();
+                int x = (int) e.getRawX(), y = (int) e.getRawY(), w = bmp.getWidth(), ht = bmp.getHeight();
+                if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                  drag[0] = -1;
+                  for (int i = picked.size() - 1; i >= 0 && drag[0] < 0; i--) {
+                    if (picked.get(i).optInt("page") != page) continue;
+                    Rect b = Rect.unflattenFromString(picked.get(i).optString("box"));
+                    if (Math.hypot(x - b.right, y - b.bottom) < 80) { drag[0] = i; drag[1] = 1; }
+                    else if (b.contains(x, y)) { drag[0] = i; drag[1] = 0; }
+                  }
+                  if (drag[0] < 0) {
+                    org.json.JSONObject o = card(lines, new Rect(x - w / 5, y - ht / 24, x + w / 5, y + ht / 24), page);
+                    if (o != null) { picked.add(o); drag[0] = picked.size() - 1; drag[1] = 0; }
+                  }
+                } else if (drag[0] >= 0) {
+                  Rect b = Rect.unflattenFromString(picked.get(drag[0]).optString("box"));
+                  if (drag[1] == 1) {
+                    b.right = Math.max(b.left + 80, b.right + x - drag[2]);
+                    b.bottom = Math.max(b.top + 50, b.bottom + y - drag[3]);
+                  } else b.offset(x - drag[2], y - drag[3]);
+                  org.json.JSONObject o = card(lines, b, page);
+                  if (o != null) picked.set(drag[0], o);
                 }
+                drag[2] = x;
+                drag[3] = y;
+                view.invalidate();
                 return true;
               });
               android.widget.FrameLayout root = new android.widget.FrameLayout(this);
@@ -790,12 +826,12 @@ jobs:
               wm.addView(root, lp);
             }
             // Khoanh vung quanh diem cham va lay ten, don vi
-            org.json.JSONObject card(List<Text.Line> lines, int x, int y, int w, int h, int page) {
-              Rect box = new Rect(x - w / 4, y - h / 16, x + w / 4, y + h / 16);
+            org.json.JSONObject card(List<Text.Line> lines, Rect box, int page) {
+                int x = box.centerX(), y = box.centerY();
               String name = "", unit = "";
               boolean device = false;
               StringBuilder all = new StringBuilder();
-              double best = Double.MAX_VALUE;
+              double best = Double.MAX_VALUE, bestUnit = Double.MAX_VALUE;
               for (Text.Line l : lines) {
                 Rect a = l.getBoundingBox();
                 if (a == null || !box.contains(a.centerX(), a.centerY())) continue;
@@ -804,7 +840,7 @@ jobs:
                 String n = norm(text);
                 if (n.contains("dang bat") || n.contains("dang tat")) { device = true; continue; }
                 Matcher m = NUM.matcher(text);
-                if (m.find()) unit = m.group(2);
+                if (m.find() && Math.hypot(a.centerX() - x, a.centerY() - y) < bestUnit) { bestUnit = Math.hypot(a.centerX() - x, a.centerY() - y); unit = m.group(2); }
                 String label = NUM.matcher(text).replaceAll("").replaceAll("[:=]", "").trim();
                 double d = Math.hypot(a.centerX() - x, a.centerY() - y);
                 if (label.matches(".*\\p{L}{2,}.*") && d < best) { best = d; name = label; }
@@ -839,11 +875,11 @@ jobs:
               if (Double.isNaN(fresh(lines))) return Double.NaN;
               double best = Double.NaN, bestD = Double.MAX_VALUE;
               for (Text.Line l : lines) {
-                Matcher m = NUM.matcher(l.getText());
+                Matcher m = (unit.isEmpty() ? Pattern.compile("(-?\\d+(?:[.,]\\d+)?)") : NUM).matcher(l.getText());
                 Rect a = l.getBoundingBox();
                 while (a != null && m.find()) {
                   double v = Double.parseDouble(m.group(1).replace(',', '.'));
-                  String u = m.group(2);
+                  String u = unit.isEmpty() ? "" : m.group(2);
                   if (u.equalsIgnoreCase("W") && unit.equalsIgnoreCase("kW")) v /= 1000;
                   else if (u.equalsIgnoreCase("kW") && unit.equalsIgnoreCase("W")) v *= 1000;
                   else if (!u.equalsIgnoreCase(unit)) continue;
@@ -906,10 +942,7 @@ jobs:
                 pages(id, max, got, () -> {
                   Calendar c = Calendar.getInstance();
                   int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-                  int f = o.optInt("from", 9) * 60, to = o.optInt("to", 15) * 60;
-                  boolean inside = f == to || (f < to ? min >= f && min < to : min >= f || min < to);
                   long next = o.optInt("every", 5);
-                  if (!inside) next = Math.min(o.optInt("everyOut", 30), Math.max(1, (f - min + 1440) % 1440));
                   int mark = log.length();
                   log.append("\nNhóm ").append(i + 1).append(":");
                   long now = System.currentTimeMillis();
@@ -936,20 +969,17 @@ jobs:
                       if (r.optInt("act") == 1) { hasOn = true; on |= hit; d = r; }
                       else { hasOff = true; off |= hit; }
                     }
-                    if (!day.equals(prefs().getString("day:" + k, ""))) prefs().edit().putString("day:" + k, day).remove("used:" + k).apply();
                     boolean mine = prefs().getBoolean("mine:" + k, false);
                     long since = prefs().getLong("since:" + k, now);
-                    long used = prefs().getLong("used:" + k, 0) + (mine ? now - since : 0);
-                    long total = d.optInt("total") * 60000L, pump = d.optInt("pump") * 60000L;
-                    boolean stop = bad || off || (!inside && o.optInt("only") == 1) || (hasOn && !hasOff && !on);
+                    long pump = d.optInt("pump") * 60000L;
+                    boolean stop = bad || off || (hasOn && !hasOff && !on);
                     String sk = "session:" + i + ":" + k;
                     boolean session = !stop && hasOn && (on || prefs().getBoolean(sk, false));
                     prefs().edit().putBoolean(sk, session).apply();
                     // 2 = lien ket TAT dat dieu kien: tat ke ca khi bot khong bat
                     int w = off ? 2 : stop ? 0 : session ? 1 : -1;
                     if (w == 1) {
-                      if (total > 0 && used + 30000 >= total) w = 0;
-                      else if (pump > 0 && mine && now + 30000 >= since + pump) {
+                      if (pump > 0 && mine && now + 30000 >= since + pump) {
                         w = 0;
                         prefs().edit().putLong("rest:" + k, now + d.optInt("rest") * 60000L).apply();
                       } else if (!mine && now + 30000 < prefs().getLong("rest:" + k, 0)) w = 0;
@@ -961,7 +991,6 @@ jobs:
                   long due = 0;
                   if (mine) {
                     if (pump > 0) due = since + pump;
-                    if (total > 0) due = due == 0 ? now + total - used : Math.min(due, now + total - used);
                   } else if (session) due = prefs().getLong("rest:" + k, 0);
                   if (due > now) next = Math.min(next, Math.max(1, (due - now) / 60000));
                 }
@@ -1016,7 +1045,6 @@ jobs:
             void off(String k) {
               if (!prefs().getBoolean("mine:" + k, false)) return;
               long now = System.currentTimeMillis();
-              prefs().edit().putLong("used:" + k, prefs().getLong("used:" + k, 0) + now - prefs().getLong("since:" + k, now))
                   .putBoolean("mine:" + k, false).apply();
             }
             void finish(int id, String s, long wait) {
