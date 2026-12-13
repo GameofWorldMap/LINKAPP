@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 25; versionName '2.5' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 26; versionName '2.6' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -152,7 +152,14 @@ jobs:
               text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + "Tự động: " + (Reader.self != null && Reader.self.running ? "đang chạy" : "đã dừng") + (prefs().getString("result", "").startsWith("Lỗi") ? "\n" + prefs().getString("result", "") : ""));
               button(box, "Bật quyền Trợ năng", () -> new AlertDialog.Builder(this).setTitle("Bật quyền Trợ năng")
                   .setMessage("Nếu bị chặn: Cài đặt → Ứng dụng → Bot Bơm → ⋮ → Cho phép cài đặt bị hạn chế, rồi quay lại bật Trợ năng.")
-                  .setPositiveButton("Mở Trợ năng", (a, b) -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                  .setPositiveButton("Mở Trợ năng", (a, b) -> {
+                    // Yeu cau Cai dat cuon den va to sang muc Bot Bom (tuy may co ho tro)
+                    String me = new android.content.ComponentName(this, Reader.class).flattenToString();
+                    Bundle args = new Bundle();
+                    args.putString(":settings:fragment_args_key", me);
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .putExtra(":settings:fragment_args_key", me).putExtra(":settings:show_fragment_args", args));
+                  })
                   .setNegativeButton("Cài đặt/Ứng dụng/Bot Bơm", (a, b) -> startActivity(new Intent(
                       Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName()))))
                   .show());
@@ -349,7 +356,13 @@ jobs:
                     pen.setStyle(android.graphics.Paint.Style.FILL);
                     pen.setColor(r.optInt("act") == 1 ? 0xFF2E7D32 : 0xFFC62828);
                     c.drawLine(x1, y1, x2, y2, pen);
-                    c.drawCircle(x2, y2, 4 * dp, pen);
+                    android.graphics.Path head = new android.graphics.Path();
+                      double angle = Math.atan2(y2 - y1, x2 - x1);
+                      head.moveTo(x2, y2);
+                      for (double side : new double[] {-0.45, 0.45})
+                        head.lineTo(x2 - (float) (13 * dp * Math.cos(angle + side)), y2 - (float) (13 * dp * Math.sin(angle + side)));
+                      head.close();
+                      c.drawPath(head, pen);
                     JSONArray and = r.optJSONArray("and");
                     c.drawText(r.optString("op") + r.optString("val") + r.optString("unit")
                         + (and != null && and.length() > 0 ? " +" + and.length() : ""), lx - 20 * dp, ly - 4 * dp, pen);
@@ -646,14 +659,27 @@ jobs:
               EditText val = input(v, "Ngưỡng, ví dụ 50", "");
               val.setInputType(8194);
               text(v, "Thao tác · Thẻ đích");
-              Spinner act = spin(v, Arrays.asList("BẬT", "TẮT")), to = spin(v, dstNames);
+              Spinner act = spin(v, Arrays.asList("BẬT", "TẮT"));
+              List<CheckBox> tos = new ArrayList<>();
+              for (String name : dstNames) {
+                CheckBox cb = new CheckBox(this);
+                cb.setText(name);
+                v.addView(cb);
+                tos.add(cb);
+              }
               TextView preview = new TextView(this);
               preview.setTextSize(18);
               v.addView(preview);
-              Runnable show = () -> preview.setText("Nếu " + from.getSelectedItem() + " " + op.getSelectedItem() + " "
+              Runnable show = () -> {
+                List<String> picked = new ArrayList<>();
+                for (CheckBox cb : tos) if (cb.isChecked()) picked.add(cb.getText().toString());
+                preview.setText("Nếu " + from.getSelectedItem() + " " + op.getSelectedItem() + " "
                   + val.getText() + src.get(Math.max(0, from.getSelectedItemPosition())).optString("unit")
-                  + " → " + act.getSelectedItem() + " " + to.getSelectedItem());
-              for (Spinner x : new Spinner[] {from, op, act, to})
+                  + " → " + act.getSelectedItem() + " " + (picked.isEmpty() ? "(chưa chọn thẻ đích)" : String.join(", ", picked)));
+              };
+              for (CheckBox cb : tos) cb.setOnCheckedChangeListener((b0, on) -> show.run());
+              show.run();
+              for (Spinner x : new Spinner[] {from, op, act})
                 x.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                   public void onItemSelected(AdapterView<?> a1, android.view.View a2, int a3, long a4) { show.run(); }
                   public void onNothingSelected(AdapterView<?> a1) {}
@@ -672,7 +698,7 @@ jobs:
               if (cur != null) {
                 for (int i = 0; i < src.size(); i++) if (src.get(i).optString("name").equals(cur.optString("src"))) from.setSelection(i);
                 for (int i = 0; i < dst.size(); i++)
-                  if (dstPkg.get(i).equals(cur.optString("pkg")) && dst.get(i).optString("name").equals(cur.optString("dev"))) to.setSelection(i);
+                  if (dstPkg.get(i).equals(cur.optString("pkg")) && dst.get(i).optString("name").equals(cur.optString("dev"))) tos.get(i).setChecked(true);
                 op.setSelection(cur.optString("op").equals(">=") ? 0 : 1);
                 act.setSelection(cur.optInt("act") == 1 ? 0 : 1);
                 val.setText(cur.optString("val"));
@@ -681,21 +707,28 @@ jobs:
               }
               dialog("Liên kết thẻ", v, () -> {
                 JSONObject r = new JSONObject(), c = src.get(from.getSelectedItemPosition());
-                int d = to.getSelectedItemPosition();
                 try {
                   put(r, "val", Double.parseDouble(val.getText().toString().replace(',', '.')));
                 } catch (NumberFormatException x) { toast("Chưa nhập ngưỡng"); return; }
                 int pm = num(pump), rs = num(rest);
                 put(r, "src", c.optString("name")); put(r, "unit", c.optString("unit"));
                 put(r, "op", op.getSelectedItem()); put(r, "act", act.getSelectedItemPosition() == 0 ? 1 : 0);
-                put(r, "pkg", dstPkg.get(d)); put(r, "dev", dst.get(d).optString("name"));
-                put(r, "page", c.optInt("page")); put(r, "dpage", dst.get(d).optInt("page"));
+                put(r, "page", c.optInt("page")); 
                 put(r, "pump", pm); put(r, "rest", rs);
-                if (cur == null) g.optJSONArray("rules").put(r);
-                else {
-                  if (cur.has("and")) put(r, "and", cur.optJSONArray("and"));
-                  try { g.optJSONArray("rules").put(edit, r); } catch (JSONException x) {}
+                boolean first = true;
+                for (int d = 0; d < tos.size(); d++) {
+                  if (!tos.get(d).isChecked()) continue;
+                  try {
+                    if (cur != null && cur.has("and")) put(r, "and", cur.optJSONArray("and"));
+                    JSONObject one = new JSONObject(r.toString());
+                    put(one, "pkg", dstPkg.get(d)); put(one, "dev", dst.get(d).optString("name"));
+                    put(one, "dpage", dst.get(d).optInt("page"));
+                    if (cur != null && first) g.optJSONArray("rules").put(edit, one);
+                    else g.optJSONArray("rules").put(one);
+                    first = false;
+                  } catch (JSONException x) {}
                 }
+                if (first) { toast("Chưa chọn thẻ đích, liên kết không được lưu"); return; }
                 keep(); render();
               }, () -> {});
             }
