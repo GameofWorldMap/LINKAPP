@@ -22,7 +22,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 1; versionName '0.1' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 2; versionName '0.2' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -51,7 +51,8 @@ jobs:
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
               android:accessibilityFeedbackType="feedbackGeneric"
               android:canRetrieveWindowContent="true"
-              android:canTakeScreenshot="true"/>
+              android:canTakeScreenshot="true"
+              android:canPerformGestures="true"/>
           EOF
           cat > app/src/main/java/vn/botbom/Main.java <<'EOF'
           package vn.botbom;
@@ -138,7 +139,20 @@ jobs:
               Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
               if (open == null) { done("Không mở được app"); return; }
               startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-              new Handler(Looper.getMainLooper()).postDelayed(() -> shoot(pkg), 12000);
+              Handler h = new Handler(Looper.getMainLooper());
+              h.postDelayed(() -> refresh(pkg), 6000);
+              h.postDelayed(() -> shoot(pkg), 16000);
+            }
+            void refresh(String pkg) {
+              AccessibilityNodeInfo root = getRootInActiveWindow();
+              if (root == null || !pkg.contentEquals(String.valueOf(root.getPackageName()))) return;
+              android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+              Path p = new Path();
+              p.moveTo(m.widthPixels / 2f, m.heightPixels * 0.3f);
+              p.lineTo(m.widthPixels / 2f, m.heightPixels * 0.75f);
+              dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
+                  .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, 400))
+                  .build(), null, null);
             }
             void shoot(String pkg) {
               AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -184,11 +198,13 @@ jobs:
                   }
                 }
               }
-              return best == null ? "Không tìm thấy % pin" : "Pin: " + best + "%";
+              Matcher time = Pattern.compile("\\d{4}-\\d{2}-\\d{2}\\s*\\d{2}:\\d{2}:\\d{2}").matcher(text.getText());
+              String stamp = time.find() ? "\nDữ liệu cập nhật: " + time.group() : "\nKhông thấy giờ dữ liệu";
+              return (best == null ? "Không tìm thấy % pin" : "Pin: " + best + "%") + stamp;
             }
             void done(String s) {
               String now = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
-              getSharedPreferences("bot", MODE_PRIVATE).edit().putString("result", s + " (lúc " + now + ")").apply();
+              getSharedPreferences("bot", MODE_PRIVATE).edit().putString("result", s + " (đọc lúc " + now + ")").apply();
               startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
           }
@@ -196,4 +212,3 @@ jobs:
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with: {name: bot-bom-apk, path: app/build/outputs/apk/debug/app-debug.apk}
-
