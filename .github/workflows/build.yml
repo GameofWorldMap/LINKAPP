@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 9; versionName '0.9' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 10; versionName '1.0' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -82,7 +82,11 @@ jobs:
               askAgain(getIntent());
             }
             protected void onNewIntent(Intent i) { super.onNewIntent(i); askAgain(i); }
-            protected void onResume() { super.onResume(); if (groups != null) { keep(); render(); } }
+            protected void onResume() {
+            super.onResume();
+            if (prefs().getBoolean("auto", false) && Reader.self != null && !Reader.self.running && complete()) Reader.self.start(15000);
+            keep(); render();
+          }
             SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
             void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
             void load() {
@@ -126,7 +130,7 @@ jobs:
               LinearLayout box = new LinearLayout(this);
               box.setOrientation(LinearLayout.VERTICAL);
               box.setPadding(30, 90, 30, 30);
-              text(box, "Tự động: " + (Reader.self != null && Reader.self.running ? "đang chạy" : "đã dừng") + "\n" + prefs().getString("result", ""));
+              text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + "Tự động: " + (Reader.self != null && Reader.self.running ? "đang chạy" : "đã dừng") + "\n" + prefs().getString("result", ""));
               button(box, "Bật quyền Trợ năng", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
               button(box, "Chạy", () -> {
                 keep();
@@ -281,8 +285,14 @@ jobs:
             PowerManager.WakeLock cpu, screen;
             boolean wasOff, running, resume;
             int failSrc, failSw;
-            String ask;
-            protected void onServiceConnected() { self = this; if (prefs().getBoolean("auto", false)) start(15000); }
+            String ask, why = "";
+            protected void onServiceConnected() {
+              self = this;
+              Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
+              Thread.setDefaultUncaughtExceptionHandler((th, e) -> {
+                prefs().edit().putString("result", "Lỗi app: " + e).commit();
+                if (old != null) old.uncaughtException(th, e);
+              }); if (prefs().getBoolean("auto", false)) start(15000); }
             public boolean onUnbind(Intent i) { endRecord(); stop(); self = null; return false; }
             public void onAccessibilityEvent(AccessibilityEvent e) {}
             public void onInterrupt() {}
@@ -319,8 +329,9 @@ jobs:
             }
             // Mo app, doi, chup va OCR. next nhan null neu loi.
             void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) {
+              why = "";
               Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
-              if (open == null) { next.accept(null); return; }
+              if (open == null) { why = " (không mở được app)"; next.accept(null); return; }
               startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
               String steps = prefs().getString("steps:" + pkg, "");
               if (refresh && steps.isEmpty()) later(id, 6000, () -> {
@@ -332,7 +343,7 @@ jobs:
                 gesture(p, 400);
               });
               Runnable shot = () -> {
-                if (!showing(pkg)) { next.accept(null); return; }
+                if (!showing(pkg)) { why = " (app không ở trên màn hình)"; next.accept(null); return; }
                 takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                   public void onSuccess(ScreenshotResult r) {
                     Bitmap bmp = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace()).copy(Bitmap.Config.ARGB_8888, false);
@@ -346,7 +357,7 @@ jobs:
                         })
                         .addOnFailureListener(e -> { if (id == run) next.accept(null); });
                   }
-                  public void onFailure(int code) { if (id == run) next.accept(null); }
+                  public void onFailure(int code) { why = " (không chụp được, mã " + code + ")"; if (id == run) next.accept(null); }
                 });
               };
               if (steps.isEmpty()) later(id, refresh ? 16000 : 9000, shot);
@@ -430,7 +441,9 @@ jobs:
               done.setOnClickListener(v -> {
                 prefs().edit().putString("steps:" + pkg, out.toString()).putString("result", "Đã lưu " + count[0] + " thao tác").apply();
                 endRecord();
-                if (resume) { prefs().edit().putBoolean("auto", true).apply(); start(15000); }
+                android.widget.Toast.makeText(this, "Đã lưu " + count[0] + " thao tác. Bot chạy sau 15 giây.", 1).show();
+                prefs().edit().putBoolean("auto", true).apply();
+                start(15000);
                 startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
               });
               save = done;
@@ -498,6 +511,7 @@ jobs:
               return -1;
             }
             void cycle(int id) {
+              prefs().edit().putString("result", "Đang đọc dữ liệu...").apply();
               org.json.JSONArray g;
               try { g = new org.json.JSONArray(prefs().getString("groups", "[]")); }
               catch (org.json.JSONException e) { return; }
@@ -526,7 +540,7 @@ jobs:
                 if (v < 0 || v <= o.optInt("off", 90) || (!inside && o.optInt("only") == 1)) session = false;
                 prefs().edit().putBoolean(sk, session).apply();
                 boolean stop = v < 0 || v <= o.optInt("off", 90) || (!inside && o.optInt("only") == 1);
-                log.append("\nNhóm ").append(i + 1).append(": ").append(v < 0 ? "không đọc được" : v + "%");
+                log.append("\nNhóm ").append(i + 1).append(": ").append(v < 0 ? "không đọc được" + (why.isEmpty() ? " (không thấy từ khóa, % hoặc dữ liệu cũ)" : why) : v + "%");
                 long now = System.currentTimeMillis();
                 String day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date());
                 for (int j = 0; j < t.length(); j++) {
@@ -616,3 +630,4 @@ jobs:
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with: {name: bot-bom-apk, path: app/build/outputs/apk/debug/app-debug.apk}
+
