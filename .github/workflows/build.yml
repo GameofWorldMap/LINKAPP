@@ -22,12 +22,13 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 3; versionName '0.3' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 7; versionName '0.7' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.WAKE_LOCK"/>
             <queries><intent>
               <action android:name="android.intent.action.MAIN"/>
               <category android:name="android.intent.category.LAUNCHER"/>
@@ -66,7 +67,7 @@ jobs:
 
           public class Main extends Activity {
             TextView info;
-            EditText name, on, off;
+            EditText name, on, off, total, pump, rest, every, from, to, everyOut;
             public void onCreate(Bundle b) {
               super.onCreate(b);
               LinearLayout box = new LinearLayout(this);
@@ -81,13 +82,32 @@ jobs:
               name = field(box, "Tên công tắc", prefs().getString("device", "Đồi tùng"), 1);
               on = field(box, "Bật khi pin từ (%)", "" + prefs().getInt("on", 98), 2);
               off = field(box, "Tắt khi pin còn (%)", "" + prefs().getInt("off", 90), 2);
-              button(box, "Chạy tự động (5 phút/lần)", () -> {
+              total = field(box, "Tổng phút bơm mỗi ngày (bỏ trống = không giới hạn)", num("total"), 2);
+              pump = field(box, "Chu kỳ: số phút bơm (bỏ trống = bơm liên tục)", num("pump"), 2);
+              rest = field(box, "Chu kỳ: số phút nghỉ", num("rest"), 2);
+              from = field(box, "Khung giờ: từ (giờ, 0-23)", "" + prefs().getInt("from", 9), 2);
+              to = field(box, "Khung giờ: đến (giờ, 0-23)", "" + prefs().getInt("to", 15), 2);
+              every = field(box, "Trong khung giờ: kiểm tra mỗi (2-180 phút)", "" + prefs().getInt("every", 5), 2);
+              everyOut = field(box, "Ngoài khung giờ: kiểm tra mỗi (2-360 phút)", "" + prefs().getInt("everyOut", 30), 2);
+              button(box, "Ghi thao tác app điện", () -> rec("pkg"));
+              button(box, "Ghi thao tác app công tắc", () -> rec("swPkg"));
+              button(box, "Chạy tự động", () -> {
                 if (Reader.self == null) { toast("Chưa bật quyền Trợ năng"); return; }
                 if (prefs().getString("pkg", null) == null || prefs().getString("swPkg", null) == null) { toast("Chưa chọn đủ 2 app"); return; }
                 int a, z;
                 try { a = Integer.parseInt(on.getText().toString()); z = Integer.parseInt(off.getText().toString()); }
                 catch (NumberFormatException e) { toast("Nhập số cho 2 mức pin"); return; }
                 if (z >= a || a > 100) { toast("Mức tắt phải thấp hơn mức bật, tối đa 100"); return; }
+                int tt = val(total), pm = val(pump), rm = val(rest);
+                if ((pm > 0) != (rm > 0)) { toast("Nhập cả phút bơm và phút nghỉ, hoặc bỏ trống cả hai"); return; }
+                int ev = val(every);
+                if (ev < 2 || ev > 180) { toast("Số phút kiểm tra phải từ 2 đến 180"); return; }
+                int eo = val(everyOut), f = val(from), t = val(to);
+                if (eo < 2 || eo > 360) { toast("Số phút ngoài khung giờ phải từ 2 đến 360"); return; }
+                if (f > 23 || t > 23 || f < 0 || t < 0 || from.length() == 0 || to.length() == 0) { toast("Giờ phải từ 0 đến 23"); return; }
+                prefs().edit().putInt("every", ev).putInt("everyOut", eo).putInt("from", f).putInt("to", t).apply();
+                prefs().edit().putInt("total", tt).putInt("pump", pm).putInt("rest", rm)
+                    .remove("used").remove("restUntil").remove("session").apply();
                 prefs().edit().putString("device", name.getText().toString().trim()).putInt("on", a).putInt("off", z).putBoolean("auto", true).apply();
                 Reader.self.start();
               });
@@ -108,6 +128,16 @@ jobs:
                   + "\n" + prefs().getString("result", ""));
             }
             SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
+            String num(String k) { int v = prefs().getInt(k, 0); return v > 0 ? "" + v : ""; }
+            int val(EditText e) {
+              try { return Integer.parseInt(e.getText().toString().trim()); }
+              catch (NumberFormatException x) { return 0; }
+            }
+            void rec(String key) {
+              String pkg = prefs().getString(key, null);
+              if (Reader.self == null || pkg == null) { toast("Cần bật Trợ năng và chọn app trước"); return; }
+              Reader.self.record(pkg);
+            }
             void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
             EditText field(LinearLayout box, String label, String value, int type) {
               TextView t = new TextView(this);
@@ -159,13 +189,32 @@ jobs:
             static Reader self;
             final Handler h = new Handler(Looper.getMainLooper());
             int run = 0;
+            PowerManager.WakeLock cpu, screen;
+            boolean wasOff;
             protected void onServiceConnected() { self = this; if (prefs().getBoolean("auto", false)) start(); }
-            public boolean onUnbind(Intent i) { stop(); self = null; return false; }
+            public boolean onUnbind(Intent i) { endRecord(); stop(); self = null; return false; }
             public void onAccessibilityEvent(AccessibilityEvent e) {}
             public void onInterrupt() {}
             SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
-            void stop() { run++; h.removeCallbacksAndMessages(null); }
-            void start() { stop(); cycle(run); }
+            void stop() {
+              run++; h.removeCallbacksAndMessages(null);
+              if (screen != null && screen.isHeld()) screen.release();
+              if (cpu != null && cpu.isHeld()) cpu.release();
+            }
+            void start() {
+              stop();
+              cpu = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bot:cpu");
+              cpu.acquire();
+              wake(run);
+            }
+            @SuppressWarnings("deprecation")
+            void wake(int id) {
+              PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+              wasOff = !pm.isInteractive();
+              screen = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "bot:screen");
+              screen.acquire(6 * 60000);
+              later(id, 2000, () -> cycle(id));
+            }
             void later(int id, int ms, Runnable r) { h.postDelayed(() -> { if (id == run) r.run(); }, ms); }
             static String norm(String s) {
               return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
@@ -179,8 +228,9 @@ jobs:
             void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) {
               Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
               if (open == null) { next.accept(null); return; }
-              startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-              if (refresh) later(id, 6000, () -> {
+              startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+              String steps = prefs().getString("steps:" + pkg, "");
+              if (refresh && steps.isEmpty()) later(id, 6000, () -> {
                 if (!showing(pkg)) return;
                 android.util.DisplayMetrics m = getResources().getDisplayMetrics();
                 Path p = new Path();
@@ -188,7 +238,7 @@ jobs:
                 p.lineTo(m.widthPixels / 2f, m.heightPixels * 0.75f);
                 gesture(p, 400);
               });
-              later(id, refresh ? 16000 : 9000, () -> {
+              Runnable shot = () -> {
                 if (!showing(pkg)) { next.accept(null); return; }
                 takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                   public void onSuccess(ScreenshotResult r) {
@@ -205,7 +255,92 @@ jobs:
                   }
                   public void onFailure(int code) { if (id == run) next.accept(null); }
                 });
+              };
+              if (steps.isEmpty()) later(id, refresh ? 16000 : 9000, shot);
+              else later(id, 8000, () -> play(id, pkg, steps.split(";"), 0, shot));
+            }
+            void play(int id, String pkg, String[] steps, int i, Runnable end) {
+              if (i == steps.length || !showing(pkg)) { later(id, 5000, end); return; }
+              String[] v = steps[i].split(",");
+              later(id, Integer.parseInt(v[5]), () -> {
+                if (!showing(pkg)) { end.run(); return; }
+                Path p = new Path();
+                p.moveTo(Float.parseFloat(v[0]), Float.parseFloat(v[1]));
+                p.lineTo(Float.parseFloat(v[2]), Float.parseFloat(v[3]));
+                int ms = Integer.parseInt(v[4]);
+                gesture(p, ms);
+                later(id, ms + 300, () -> play(id, pkg, steps, i + 1, end));
               });
+            }
+            android.view.View pad, save;
+            void endRecord() {
+              android.view.WindowManager wm = (android.view.WindowManager) getSystemService(WINDOW_SERVICE);
+              if (pad != null) wm.removeView(pad);
+              if (save != null) wm.removeView(save);
+              pad = null;
+              save = null;
+            }
+            @SuppressWarnings("ClickableViewAccessibility")
+            void record(String pkg) {
+              stop();
+              endRecord();
+              prefs().edit().putBoolean("auto", false).apply();
+              Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
+              if (open == null) return;
+              startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+              android.view.WindowManager wm = (android.view.WindowManager) getSystemService(WINDOW_SERVICE);
+              android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(-1, -1,
+                  android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                  android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                      | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
+              android.view.WindowManager.LayoutParams bp = new android.view.WindowManager.LayoutParams(-2, -2,
+                  lp.type, android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+              bp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+              bp.y = 200;
+              StringBuilder out = new StringBuilder();
+              float[] down = new float[2];
+              long[] time = {System.currentTimeMillis(), 0};
+              int[] count = {0};
+              android.widget.Button done = new android.widget.Button(this);
+              done.setText("LƯU (0)");
+              pad = new android.view.View(this);
+              pad.setBackgroundColor(0x18FF0000);
+              pad.setOnTouchListener((view, e) -> {
+                if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                  down[0] = e.getRawX();
+                  down[1] = e.getRawY();
+                  time[1] = System.currentTimeMillis();
+                } else if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
+                  long now = System.currentTimeMillis();
+                  int ms = (int) Math.max(60, Math.min(1500, now - time[1]));
+                  int gap = (int) Math.max(2000, Math.min(15000, time[1] - time[0]));
+                  time[0] = now;
+                  float x = Math.max(0, e.getRawX()), y = Math.max(0, e.getRawY());
+                  out.append(down[0]).append(',').append(down[1]).append(',').append(x).append(',').append(y)
+                      .append(',').append(ms).append(',').append(gap).append(';');
+                  done.setText("LƯU (" + (++count[0]) + ")");
+                  lp.flags |= android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                  wm.updateViewLayout(view, lp);
+                  Path p = new Path();
+                  p.moveTo(down[0], down[1]);
+                  p.lineTo(x, y);
+                  h.postDelayed(() -> gesture(p, ms), 150);
+                  h.postDelayed(() -> {
+                    if (pad != view) return;
+                    lp.flags &= ~android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                    wm.updateViewLayout(view, lp);
+                  }, ms + 600);
+                }
+                return true;
+              });
+              done.setOnClickListener(v -> {
+                prefs().edit().putString("steps:" + pkg, out.toString()).putString("result", "Đã lưu " + count[0] + " thao tác").apply();
+                endRecord();
+                startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+              });
+              save = done;
+              wm.addView(pad, lp);
+              wm.addView(save, bp);
             }
             void gesture(Path p, int ms) {
               dispatchGesture(new GestureDescription.Builder()
@@ -266,11 +401,28 @@ jobs:
             void cycle(int id) {
               look(id, prefs().getString("pkg", ""), true, lines -> {
                 int pin = battery(lines);
+                long now = System.currentTimeMillis();
+                String day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date());
+                if (!day.equals(prefs().getString("day", ""))) prefs().edit().putString("day", day).remove("used").apply();
                 boolean mine = prefs().getBoolean("mine", false);
-                String head = pin < 0 ? "Không đọc được pin mới" : "Pin " + pin + "%";
-                if (pin >= 0 && pin >= prefs().getInt("on", 98)) set(id, 1, head);
-                else if (mine && (pin < 0 || pin <= prefs().getInt("off", 90))) set(id, 0, head);
-                else finish(id, head + ": giữ nguyên");
+                boolean session = prefs().getBoolean("session", false);
+                if (pin >= 0 && pin >= prefs().getInt("on", 98)) session = true;
+                if (pin < 0 || pin <= prefs().getInt("off", 90)) session = false;
+                prefs().edit().putBoolean("session", session).apply();
+                long since = prefs().getLong("since", now);
+                long used = prefs().getLong("used", 0) + (mine ? now - since : 0);
+                long total = prefs().getInt("total", 0) * 60000L;
+                long pump = prefs().getInt("pump", 0) * 60000L;
+                int want = 1;
+                String note = pin < 0 ? "Không đọc được pin mới" : "Pin " + pin + "%";
+                if (!session) want = 0;
+                else if (total > 0 && used + 30000 >= total) { want = 0; note += ", đủ tổng giờ bơm"; }
+                else if (pump > 0 && mine && now + 30000 >= since + pump) {
+                  want = 0; note += ", đến giờ nghỉ";
+                  prefs().edit().putLong("restUntil", now + prefs().getInt("rest", 0) * 60000L).apply();
+                } else if (!mine && now + 30000 < prefs().getLong("restUntil", 0)) { want = 0; note += ", đang nghỉ"; }
+                if (want == 1 || mine) set(id, want, note);
+                else finish(id, note + ": giữ nguyên");
               });
             }
             void set(int id, int want, String head) {
@@ -280,27 +432,58 @@ jobs:
                 int now = state(lines, r);
                 if (now < 0) { finish(id, head + ": không thấy công tắc hoặc mất kết nối. Kiểm tra bơm!"); return; }
                 if (now == want) {
-                  if (want == 0) prefs().edit().putBoolean("mine", false).apply();
+                  if (want == 0) off();
                   finish(id, head + ": bơm đã " + (want == 1 ? "bật" : "tắt") + " sẵn");
                   return;
                 }
                 if (!showing(pkg)) { finish(id, head + ": app công tắc bị che"); return; }
-                if (want == 1) prefs().edit().putBoolean("mine", true).apply();
+                if (want == 1) prefs().edit().putBoolean("mine", true).putLong("since", System.currentTimeMillis()).apply();
                 Path p = new Path();
                 p.moveTo(r.centerX(), r.centerY());
                 gesture(p, 80);
                 look(id, pkg, false, after -> {
                   boolean ok = state(after, device(after)) == want;
-                  if (ok && want == 0) prefs().edit().putBoolean("mine", false).apply();
+                  if (ok && want == 0) off();
                   finish(id, head + (ok ? ": đã " + (want == 1 ? "BẬT" : "TẮT") + " bơm" : ": đã bấm nhưng chưa chắc. Kiểm tra bơm!"));
                 });
               });
             }
+            void off() {
+              if (!prefs().getBoolean("mine", false)) return;
+              long now = System.currentTimeMillis();
+              prefs().edit().putLong("used", prefs().getLong("used", 0) + now - prefs().getLong("since", now))
+                  .putBoolean("mine", false).apply();
+            }
+            long interval() {
+              Calendar c = Calendar.getInstance();
+              int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+              int f = prefs().getInt("from", 9) * 60, t = prefs().getInt("to", 15) * 60;
+              boolean inside = f == t || (f < t ? min >= f && min < t : min >= f || min < t);
+              if (inside) return prefs().getInt("every", 5) * 60000L;
+              int untilStart = (f - min + 1440) % 1440;
+              return Math.min(prefs().getInt("everyOut", 30), Math.max(1, untilStart)) * 60000L;
+            }
             void finish(int id, String s) {
-              String now = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
-              prefs().edit().putString("result", now + " " + s).apply();
-              startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-              later(id, 5 * 60000, () -> cycle(id));
+              String at = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
+              prefs().edit().putString("result", at + " " + s).apply();
+              performGlobalAction(GLOBAL_ACTION_HOME);
+              later(id, 1500, () -> {
+                if (screen != null && screen.isHeld()) screen.release();
+                if (wasOff) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+              });
+              long now = System.currentTimeMillis(), wait = interval();
+              long due = 0;
+              if (prefs().getBoolean("mine", false)) {
+                long since = prefs().getLong("since", now);
+                long pump = prefs().getInt("pump", 0) * 60000L, total = prefs().getInt("total", 0) * 60000L;
+                if (pump > 0) due = since + pump;
+                if (total > 0) {
+                  long end = since + total - prefs().getLong("used", 0);
+                  due = due == 0 ? end : Math.min(due, end);
+                }
+              } else if (prefs().getBoolean("session", false)) due = prefs().getLong("restUntil", 0);
+              if (due > 0) wait = Math.max(30000, Math.min(wait, due - now - 25000));
+              later(id, (int) wait, () -> wake(id));
             }
           }
           EOF
