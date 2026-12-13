@@ -6,6 +6,8 @@ jobs:
     steps:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17'}
+      - uses: actions/cache@v4
+        with: {path: ~/.android/debug.keystore, key: botbom-debug-key}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.7'}
       - name: Tao ma nguon
@@ -22,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 7; versionName '0.7' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 9; versionName '0.9' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -64,108 +66,195 @@ jobs:
           import android.provider.Settings;
           import android.widget.*;
           import java.util.*;
+          import org.json.*;
 
           public class Main extends Activity {
-            TextView info;
-            EditText name, on, off, total, pump, rest, every, from, to, everyOut;
+            JSONArray groups;
+            List<Runnable> savers = new ArrayList<>();
             public void onCreate(Bundle b) {
               super.onCreate(b);
+              load();
+              render();
+              if (complete() && (Reader.self == null || !Reader.self.running)) {
+                prefs().edit().putBoolean("auto", true).apply();
+                if (Reader.self != null) { Reader.self.start(15000); toast("Tự chạy sau 15 giây. Bấm Dừng để chỉnh."); }
+              }
+              askAgain(getIntent());
+            }
+            protected void onNewIntent(Intent i) { super.onNewIntent(i); askAgain(i); }
+            protected void onResume() { super.onResume(); if (groups != null) { keep(); render(); } }
+            SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
+            void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+            void load() {
+              try { groups = new JSONArray(prefs().getString("groups", "[]")); }
+              catch (JSONException e) { groups = new JSONArray(); }
+            }
+            static void put(JSONObject o, String k, Object v) {
+              try { o.put(k, v); } catch (JSONException e) {}
+            }
+            void keep() {
+              for (Runnable r : savers) r.run();
+              prefs().edit().putString("groups", groups.toString()).apply();
+            }
+            boolean complete() {
+              for (int i = 0; i < groups.length(); i++) {
+                JSONObject g = groups.optJSONObject(i);
+                if (g.has("pkg") && g.optJSONArray("targets").length() > 0) return true;
+              }
+              return false;
+            }
+            String check() {
+              if (!complete()) return "Cần ít nhất 1 nhóm đủ nguồn và đích";
+              for (int i = 0; i < groups.length(); i++) {
+                JSONObject g = groups.optJSONObject(i);
+                JSONArray t = g.optJSONArray("targets");
+                if (!g.has("pkg") || t.length() == 0) continue;
+                int on = g.optInt("on", -1), off = g.optInt("off", -1), ev = g.optInt("every", 0), eo = g.optInt("everyOut", 0);
+                if (off < 0 || off >= on || on > 100) return "Mức tắt phải thấp hơn mức bật (0-100)";
+                if (ev < 2 || ev > 180 || eo < 2 || eo > 360) return "Phút kiểm tra: trong khung 2-180, ngoài khung 2-360";
+                int f = g.optInt("from", -1), to = g.optInt("to", -1);
+                if (f < 0 || f > 23 || to < 0 || to > 23) return "Giờ từ 0 đến 23";
+                for (int j = 0; j < t.length(); j++) {
+                  JSONObject d = t.optJSONObject(j);
+                  if ((d.optInt("pump") > 0) != (d.optInt("rest") > 0)) return "Nhập cả phút bơm và phút nghỉ, hoặc để 0 cả hai";
+                }
+              }
+              return null;
+            }
+            void render() {
+              savers.clear();
               LinearLayout box = new LinearLayout(this);
               box.setOrientation(LinearLayout.VERTICAL);
-              box.setPadding(40, 100, 40, 40);
-              info = new TextView(this);
-              info.setTextSize(17);
-              box.addView(info);
+              box.setPadding(30, 90, 30, 30);
+              text(box, "Tự động: " + (Reader.self != null && Reader.self.running ? "đang chạy" : "đã dừng") + "\n" + prefs().getString("result", ""));
               button(box, "Bật quyền Trợ năng", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-              button(box, "Add app điện mặt trời", () -> pick("pkg", "name"));
-              button(box, "Add app công tắc", () -> pick("swPkg", "swName"));
-              name = field(box, "Tên công tắc", prefs().getString("device", "Đồi tùng"), 1);
-              on = field(box, "Bật khi pin từ (%)", "" + prefs().getInt("on", 98), 2);
-              off = field(box, "Tắt khi pin còn (%)", "" + prefs().getInt("off", 90), 2);
-              total = field(box, "Tổng phút bơm mỗi ngày (bỏ trống = không giới hạn)", num("total"), 2);
-              pump = field(box, "Chu kỳ: số phút bơm (bỏ trống = bơm liên tục)", num("pump"), 2);
-              rest = field(box, "Chu kỳ: số phút nghỉ", num("rest"), 2);
-              from = field(box, "Khung giờ: từ (giờ, 0-23)", "" + prefs().getInt("from", 9), 2);
-              to = field(box, "Khung giờ: đến (giờ, 0-23)", "" + prefs().getInt("to", 15), 2);
-              every = field(box, "Trong khung giờ: kiểm tra mỗi (2-180 phút)", "" + prefs().getInt("every", 5), 2);
-              everyOut = field(box, "Ngoài khung giờ: kiểm tra mỗi (2-360 phút)", "" + prefs().getInt("everyOut", 30), 2);
-              button(box, "Ghi thao tác app điện", () -> rec("pkg"));
-              button(box, "Ghi thao tác app công tắc", () -> rec("swPkg"));
-              button(box, "Chạy tự động", () -> {
-                if (Reader.self == null) { toast("Chưa bật quyền Trợ năng"); return; }
-                if (prefs().getString("pkg", null) == null || prefs().getString("swPkg", null) == null) { toast("Chưa chọn đủ 2 app"); return; }
-                int a, z;
-                try { a = Integer.parseInt(on.getText().toString()); z = Integer.parseInt(off.getText().toString()); }
-                catch (NumberFormatException e) { toast("Nhập số cho 2 mức pin"); return; }
-                if (z >= a || a > 100) { toast("Mức tắt phải thấp hơn mức bật, tối đa 100"); return; }
-                int tt = val(total), pm = val(pump), rm = val(rest);
-                if ((pm > 0) != (rm > 0)) { toast("Nhập cả phút bơm và phút nghỉ, hoặc bỏ trống cả hai"); return; }
-                int ev = val(every);
-                if (ev < 2 || ev > 180) { toast("Số phút kiểm tra phải từ 2 đến 180"); return; }
-                int eo = val(everyOut), f = val(from), t = val(to);
-                if (eo < 2 || eo > 360) { toast("Số phút ngoài khung giờ phải từ 2 đến 360"); return; }
-                if (f > 23 || t > 23 || f < 0 || t < 0 || from.length() == 0 || to.length() == 0) { toast("Giờ phải từ 0 đến 23"); return; }
-                prefs().edit().putInt("every", ev).putInt("everyOut", eo).putInt("from", f).putInt("to", t).apply();
-                prefs().edit().putInt("total", tt).putInt("pump", pm).putInt("rest", rm)
-                    .remove("used").remove("restUntil").remove("session").apply();
-                prefs().edit().putString("device", name.getText().toString().trim()).putInt("on", a).putInt("off", z).putBoolean("auto", true).apply();
-                Reader.self.start();
+              button(box, "Chạy", () -> {
+                keep();
+                String err = Reader.self == null ? "Chưa bật quyền Trợ năng" : check();
+                if (err != null) { toast(err); return; }
+                prefs().edit().putBoolean("auto", true).apply();
+                Reader.self.start(0);
+                render();
               });
               button(box, "Dừng", () -> {
                 prefs().edit().putBoolean("auto", false).apply();
                 if (Reader.self != null) Reader.self.stop();
-                toast("Đã dừng. Kiểm tra bơm và tự tắt nếu đang bật.");
-                onResume();
+                toast("Đã dừng. Kiểm tra và tắt thiết bị nếu đang bật.");
+                render();
+              });
+              for (int i = 0; i < groups.length(); i++) group(box, i);
+              button(box, "+ Nhóm mới", () -> {
+                JSONObject g = new JSONObject();
+                put(g, "targets", new JSONArray());
+                groups.put(g);
+                keep(); render();
               });
               ScrollView scroll = new ScrollView(this);
               scroll.addView(box);
               setContentView(scroll);
             }
-            protected void onResume() {
-              super.onResume();
-              info.setText("Điện: " + prefs().getString("name", "chưa chọn") + " | Công tắc: " + prefs().getString("swName", "chưa chọn")
-                  + "\nTự động: " + (prefs().getBoolean("auto", false) ? "đang chạy" : "đã dừng")
-                  + "\n" + prefs().getString("result", ""));
+            void group(LinearLayout box, int i) {
+              JSONObject g = groups.optJSONObject(i);
+              JSONArray t = g.optJSONArray("targets");
+              text(box, "━━ NHÓM " + (i + 1) + " ━━\nNguồn: " + g.optString("app", "chưa chọn"));
+              button(box, "Chọn app nguồn", () -> pick((pkg, app) -> { put(g, "pkg", pkg); put(g, "app", app); }));
+              button(box, "+ Thêm app đích", () -> pick((pkg, app) -> {
+                JSONObject d = new JSONObject();
+                put(d, "pkg", pkg); put(d, "app", app);
+                t.put(d);
+              }));
+              button(box, "Xóa nhóm", () -> { keep(); groups.remove(i); savers.clear(); keep(); render(); });
+              boolean ready = g.has("pkg") && t.length() > 0;
+              if (ready) {
+                TableLayout c = table(box);
+                cell(c, "Từ khóa giá trị (%)", g, "key", "pin lưu trữ");
+                cell(c, "Bật khi ≥", g, "on", 98);
+                cell(c, "Tắt khi ≤", g, "off", 90);
+                cell(c, "Khung giờ từ", g, "from", 9);
+                cell(c, "Đến giờ", g, "to", 15);
+                cell(c, "Trong khung: phút/lần", g, "every", 5);
+                cell(c, "Ngoài khung: phút/lần", g, "everyOut", 30);
+                cell(c, "Ngoài khung cấm bật (1 = có)", g, "only", 0);
+                cell(c, "Trễ giữa các đích (giây)", g, "delay", 10);
+              }
+              for (int j = 0; j < t.length(); j++) {
+                final int n = j;
+                JSONObject d = t.optJSONObject(j);
+                text(box, "Đích: " + d.optString("app"));
+                if (ready) {
+                  TableLayout c = table(box);
+                  cell(c, "Tên thiết bị", d, "dev", "Đồi tùng");
+                  cell(c, "Tổng phút/ngày (0 = không hạn)", d, "total", 0);
+                  cell(c, "Phút bơm mỗi đợt", d, "pump", 0);
+                  cell(c, "Phút nghỉ", d, "rest", 0);
+                }
+                button(box, "Xóa đích này", () -> { keep(); t.remove(n); savers.clear(); keep(); render(); });
+              }
             }
-            SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
-            String num(String k) { int v = prefs().getInt(k, 0); return v > 0 ? "" + v : ""; }
-            int val(EditText e) {
-              try { return Integer.parseInt(e.getText().toString().trim()); }
-              catch (NumberFormatException x) { return 0; }
-            }
-            void rec(String key) {
-              String pkg = prefs().getString(key, null);
-              if (Reader.self == null || pkg == null) { toast("Cần bật Trợ năng và chọn app trước"); return; }
-              Reader.self.record(pkg);
-            }
-            void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
-            EditText field(LinearLayout box, String label, String value, int type) {
-              TextView t = new TextView(this);
-              t.setText(label);
-              box.addView(t);
-              EditText e = new EditText(this);
-              e.setInputType(type);
-              e.setText(value);
-              box.addView(e);
-              return e;
-            }
-            void button(LinearLayout box, String text, Runnable r) {
-              Button x = new Button(this);
-              x.setText(text);
-              x.setOnClickListener(v -> r.run());
-              box.addView(x);
-            }
-            void pick(String key, String label) {
+            interface Picked { void got(String pkg, String app); }
+            void pick(Picked done) {
+              if (Reader.self == null) { toast("Bật quyền Trợ năng trước"); return; }
+              keep();
+              Reader.self.stop();
               PackageManager pm = getPackageManager();
               List<ResolveInfo> apps = pm.queryIntentActivities(
                   new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
               apps.sort(new ResolveInfo.DisplayNameComparator(pm));
               String[] names = new String[apps.size()];
               for (int i = 0; i < names.length; i++) names[i] = apps.get(i).loadLabel(pm).toString();
-              new AlertDialog.Builder(this).setTitle("Chọn app").setItems(names, (d, i) -> {
-                prefs().edit().putString(key, apps.get(i).activityInfo.packageName).putString(label, names[i]).apply();
-                onResume();
+              new AlertDialog.Builder(this).setTitle("Chọn app").setItems(names, (dl, i) -> {
+                String pkg = apps.get(i).activityInfo.packageName;
+                done.got(pkg, names[i]);
+                keep(); render();
+                if (prefs().getString("steps:" + pkg, null) == null) Reader.self.record(pkg);
+                else new AlertDialog.Builder(this).setMessage("App này đã có thao tác. Ghi lại?")
+                    .setPositiveButton("Ghi lại", (a, b) -> Reader.self.record(pkg))
+                    .setNegativeButton("Dùng cũ", null).show();
               }).show();
+            }
+            void askAgain(Intent i) {
+              String pkg = i.getStringExtra("fail");
+              if (pkg == null) return;
+              i.removeExtra("fail");
+              new AlertDialog.Builder(this).setMessage("Đọc app bị lỗi 2 lần. Ghi lại thao tác?")
+                  .setPositiveButton("Ghi lại", (a, b) -> { if (Reader.self != null) Reader.self.record(pkg); })
+                  .setNegativeButton("Để sau", null).show();
+            }
+            void text(LinearLayout box, String s) {
+              TextView t = new TextView(this);
+              t.setText(s);
+              t.setTextSize(16);
+              box.addView(t);
+            }
+            void button(LinearLayout box, String label, Runnable r) {
+              Button x = new Button(this);
+              x.setText(label);
+              x.setOnClickListener(v -> r.run());
+              box.addView(x);
+            }
+            TableLayout table(LinearLayout box) {
+              TableLayout t = new TableLayout(this);
+              t.setColumnStretchable(0, true);
+              box.addView(t);
+              return t;
+            }
+            void cell(TableLayout t, String label, JSONObject o, String key, Object def) {
+              TableRow r = new TableRow(this);
+              TextView l = new TextView(this);
+              l.setText(label);
+              r.addView(l);
+              EditText e = new EditText(this);
+              boolean number = def instanceof Integer;
+              e.setInputType(number ? 2 : 1);
+              e.setText(o.optString(key, def.toString()));
+              e.setMinEms(6);
+              r.addView(e);
+              t.addView(r);
+              savers.add(() -> {
+                String v = e.getText().toString().trim();
+                if (!number) put(o, key, v);
+                else try { put(o, key, Integer.parseInt(v)); } catch (NumberFormatException x) { put(o, key, -1); }
+              });
             }
           }
           EOF
@@ -190,29 +279,33 @@ jobs:
             final Handler h = new Handler(Looper.getMainLooper());
             int run = 0;
             PowerManager.WakeLock cpu, screen;
-            boolean wasOff;
-            protected void onServiceConnected() { self = this; if (prefs().getBoolean("auto", false)) start(); }
+            boolean wasOff, running, resume;
+            int failSrc, failSw;
+            String ask;
+            protected void onServiceConnected() { self = this; if (prefs().getBoolean("auto", false)) start(15000); }
             public boolean onUnbind(Intent i) { endRecord(); stop(); self = null; return false; }
             public void onAccessibilityEvent(AccessibilityEvent e) {}
             public void onInterrupt() {}
             SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
             void stop() {
-              run++; h.removeCallbacksAndMessages(null);
+              run++; running = false; h.removeCallbacksAndMessages(null);
               if (screen != null && screen.isHeld()) screen.release();
               if (cpu != null && cpu.isHeld()) cpu.release();
             }
-            void start() {
+            void start(int delay) {
               stop();
+              running = true;
               cpu = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bot:cpu");
               cpu.acquire();
-              wake(run);
+              int id = run;
+              later(id, delay, () -> wake(id));
             }
             @SuppressWarnings("deprecation")
             void wake(int id) {
               PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
               wasOff = !pm.isInteractive();
               screen = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "bot:screen");
-              screen.acquire(6 * 60000);
+              screen.acquire(15 * 60000);
               later(id, 2000, () -> cycle(id));
             }
             void later(int id, int ms, Runnable r) { h.postDelayed(() -> { if (id == run) r.run(); }, ms); }
@@ -282,6 +375,7 @@ jobs:
             }
             @SuppressWarnings("ClickableViewAccessibility")
             void record(String pkg) {
+              resume = prefs().getBoolean("auto", false);
               stop();
               endRecord();
               prefs().edit().putBoolean("auto", false).apply();
@@ -336,6 +430,7 @@ jobs:
               done.setOnClickListener(v -> {
                 prefs().edit().putString("steps:" + pkg, out.toString()).putString("result", "Đã lưu " + count[0] + " thao tác").apply();
                 endRecord();
+                if (resume) { prefs().edit().putBoolean("auto", true).apply(); start(15000); }
                 startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
               });
               save = done;
@@ -347,13 +442,13 @@ jobs:
                   .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), null, null);
             }
             // % pin, -1 neu khong doc duoc hoac du lieu cu hon 15 phut
-            static int battery(List<Text.Line> lines) {
+            static int value(List<Text.Line> lines, String key) {
+              String want = norm(key).trim();
               if (lines == null) return -1;
               StringBuilder all = new StringBuilder();
               for (Text.Line l : lines) all.append(l.getText()).append('\n');
               Matcher t = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})\\s*(\\d{2}:\\d{2}:\\d{2})").matcher(all);
-              if (!t.find()) return -1;
-              try {
+              if (t.find()) try {
                 long age = System.currentTimeMillis()
                     - new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).parse(t.group(1) + " " + t.group(2)).getTime();
                 if (Math.abs(age) > 15 * 60000) return -1;
@@ -369,7 +464,7 @@ jobs:
                   for (Text.Line k : lines) {
                     Rect c = k.getBoundingBox();
                     String n = norm(k.getText()).replace("pin mat troi", "");
-                    if (c == null || !n.matches(".*\\b(pin|battery|capacity|soc|ac quy)\\b.*")) continue;
+                    if (c == null || want.isEmpty() || !n.contains(want)) continue;
                     double u = Math.max(1, a.height());
                     double dy = Math.abs(c.centerY() - a.centerY()) / u;
                     double d = k == l ? 0 : dy + Math.abs(c.centerX() - a.centerX()) / u * 0.3;
@@ -379,9 +474,13 @@ jobs:
               }
               return best;
             }
-            Rect device(List<Text.Line> lines) {
+            static boolean hasTime(List<Text.Line> lines) {
+              for (Text.Line l : lines) if (l.getText().matches(".*\\d{4}-\\d{2}-\\d{2}.*")) return true;
+              return false;
+            }
+            Rect device(List<Text.Line> lines, String dev) {
               if (lines == null) return null;
-              String want = norm(prefs().getString("device", "Đồi tùng"));
+              String want = norm(dev).trim();
               for (Text.Line l : lines) if (norm(l.getText()).trim().equals(want)) return l.getBoundingBox();
               return null;
             }
@@ -399,90 +498,117 @@ jobs:
               return -1;
             }
             void cycle(int id) {
-              look(id, prefs().getString("pkg", ""), true, lines -> {
-                int pin = battery(lines);
+              org.json.JSONArray g;
+              try { g = new org.json.JSONArray(prefs().getString("groups", "[]")); }
+              catch (org.json.JSONException e) { return; }
+              read(id, g, 0, new LinkedHashMap<>(), new StringBuilder(), 360 * 60000L);
+            }
+            // want[0]: 1 bat, 0 tat, -1 khong y kien
+            void read(int id, org.json.JSONArray g, int i, Map<String, int[]> want, StringBuilder log, long wait) {
+              if (i == g.length()) { act(id, new ArrayList<>(want.entrySet()), 0, log, wait); return; }
+              org.json.JSONObject o = g.optJSONObject(i);
+              org.json.JSONArray t = o.optJSONArray("targets");
+              String pkg = o.optString("pkg");
+              if (pkg.isEmpty() || t.length() == 0) { read(id, g, i + 1, want, log, wait); return; }
+              look(id, pkg, true, lines -> {
+                int v = value(lines, o.optString("key", "pin lưu trữ"));
+                if (v >= 0 || (lines != null && hasTime(lines))) failSrc = 0;
+                else if (++failSrc == 2) ask = pkg;
+                Calendar c = Calendar.getInstance();
+                int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+                int f = o.optInt("from", 9) * 60, to = o.optInt("to", 15) * 60;
+                boolean inside = f == to || (f < to ? min >= f && min < to : min >= f || min < to);
+                long next = o.optInt("every", 5);
+                if (!inside) next = Math.min(o.optInt("everyOut", 30), Math.max(1, (f - min + 1440) % 1440));
+                String sk = "session:" + i;
+                boolean session = prefs().getBoolean(sk, false);
+                if (v >= o.optInt("on", 98)) session = true;
+                if (v < 0 || v <= o.optInt("off", 90) || (!inside && o.optInt("only") == 1)) session = false;
+                prefs().edit().putBoolean(sk, session).apply();
+                boolean stop = v < 0 || v <= o.optInt("off", 90) || (!inside && o.optInt("only") == 1);
+                log.append("\nNhóm ").append(i + 1).append(": ").append(v < 0 ? "không đọc được" : v + "%");
                 long now = System.currentTimeMillis();
                 String day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date());
-                if (!day.equals(prefs().getString("day", ""))) prefs().edit().putString("day", day).remove("used").apply();
-                boolean mine = prefs().getBoolean("mine", false);
-                boolean session = prefs().getBoolean("session", false);
-                if (pin >= 0 && pin >= prefs().getInt("on", 98)) session = true;
-                if (pin < 0 || pin <= prefs().getInt("off", 90)) session = false;
-                prefs().edit().putBoolean("session", session).apply();
-                long since = prefs().getLong("since", now);
-                long used = prefs().getLong("used", 0) + (mine ? now - since : 0);
-                long total = prefs().getInt("total", 0) * 60000L;
-                long pump = prefs().getInt("pump", 0) * 60000L;
-                int want = 1;
-                String note = pin < 0 ? "Không đọc được pin mới" : "Pin " + pin + "%";
-                if (!session) want = 0;
-                else if (total > 0 && used + 30000 >= total) { want = 0; note += ", đủ tổng giờ bơm"; }
-                else if (pump > 0 && mine && now + 30000 >= since + pump) {
-                  want = 0; note += ", đến giờ nghỉ";
-                  prefs().edit().putLong("restUntil", now + prefs().getInt("rest", 0) * 60000L).apply();
-                } else if (!mine && now + 30000 < prefs().getLong("restUntil", 0)) { want = 0; note += ", đang nghỉ"; }
-                if (want == 1 || mine) set(id, want, note);
-                else finish(id, note + ": giữ nguyên");
+                for (int j = 0; j < t.length(); j++) {
+                  org.json.JSONObject d = t.optJSONObject(j);
+                  String k = d.optString("pkg") + "|" + d.optString("dev", "Đồi tùng");
+                  if (!day.equals(prefs().getString("day:" + k, ""))) prefs().edit().putString("day:" + k, day).remove("used:" + k).apply();
+                  boolean mine = prefs().getBoolean("mine:" + k, false);
+                  long since = prefs().getLong("since:" + k, now);
+                  long used = prefs().getLong("used:" + k, 0) + (mine ? now - since : 0);
+                  long total = d.optInt("total") * 60000L, pump = d.optInt("pump") * 60000L;
+                  int w = stop ? 0 : session ? 1 : -1;
+                  if (w == 1) {
+                    if (total > 0 && used + 30000 >= total) w = 0;
+                    else if (pump > 0 && mine && now + 30000 >= since + pump) {
+                      w = 0;
+                      prefs().edit().putLong("rest:" + k, now + d.optInt("rest") * 60000L).apply();
+                    } else if (!mine && now + 30000 < prefs().getLong("rest:" + k, 0)) w = 0;
+                  }
+                  int[] old = want.get(k);
+                  int delay = o.optInt("delay", 10);
+                  if (old == null || w == 0 || (w == 1 && old[0] == -1)) want.put(k, new int[] {w, delay});
+                  // Thuc day som khi den gio bat/tat
+                  long due = 0;
+                  if (mine) {
+                    if (pump > 0) due = since + pump;
+                    if (total > 0) due = due == 0 ? now + total - used : Math.min(due, now + total - used);
+                  } else if (session) due = prefs().getLong("rest:" + k, 0);
+                  if (due > now) next = Math.min(next, Math.max(1, (due - now) / 60000));
+                }
+                read(id, g, i + 1, want, log, Math.min(wait, next * 60000L));
               });
             }
-            void set(int id, int want, String head) {
-              String pkg = prefs().getString("swPkg", "");
+            void act(int id, List<Map.Entry<String, int[]>> list, int i, StringBuilder log, long wait) {
+              if (i == list.size()) { finish(id, log.toString(), wait); return; }
+              String k = list.get(i).getKey();
+              int w = list.get(i).getValue()[0], delay = list.get(i).getValue()[1];
+              boolean mine = prefs().getBoolean("mine:" + k, false);
+              Runnable next = () -> act(id, list, i + 1, log, wait);
+              if (w != 1 && !(w == 0 && mine)) { next.run(); return; }
+              String pkg = k.substring(0, k.indexOf('|')), dev = k.substring(k.indexOf('|') + 1);
               look(id, pkg, false, lines -> {
-                Rect r = device(lines);
+                Rect r = device(lines, dev);
                 int now = state(lines, r);
-                if (now < 0) { finish(id, head + ": không thấy công tắc hoặc mất kết nối. Kiểm tra bơm!"); return; }
-                if (now == want) {
-                  if (want == 0) off();
-                  finish(id, head + ": bơm đã " + (want == 1 ? "bật" : "tắt") + " sẵn");
+                log.append('\n').append(dev).append(": ");
+                if (r != null) failSw = 0;
+                else if (++failSw == 2) ask = pkg;
+                if (now < 0 || !showing(pkg)) { log.append("không thấy, KIỂM TRA!"); next.run(); return; }
+                if (now == w) {
+                  if (w == 0) off(k);
+                  log.append(w == 1 ? "đang bật" : "đang tắt");
+                  next.run();
                   return;
                 }
-                if (!showing(pkg)) { finish(id, head + ": app công tắc bị che"); return; }
-                if (want == 1) prefs().edit().putBoolean("mine", true).putLong("since", System.currentTimeMillis()).apply();
+                if (w == 1) prefs().edit().putBoolean("mine:" + k, true).putLong("since:" + k, System.currentTimeMillis()).apply();
                 Path p = new Path();
                 p.moveTo(r.centerX(), r.centerY());
                 gesture(p, 80);
                 look(id, pkg, false, after -> {
-                  boolean ok = state(after, device(after)) == want;
-                  if (ok && want == 0) off();
-                  finish(id, head + (ok ? ": đã " + (want == 1 ? "BẬT" : "TẮT") + " bơm" : ": đã bấm nhưng chưa chắc. Kiểm tra bơm!"));
+                  boolean ok = state(after, device(after, dev)) == w;
+                  if (ok && w == 0) off(k);
+                  log.append(ok ? (w == 1 ? "đã BẬT" : "đã TẮT") : "bấm rồi nhưng chưa chắc, KIỂM TRA!");
+                  later(id, w == 1 ? delay * 1000 : 0, next);
                 });
               });
             }
-            void off() {
-              if (!prefs().getBoolean("mine", false)) return;
+            void off(String k) {
+              if (!prefs().getBoolean("mine:" + k, false)) return;
               long now = System.currentTimeMillis();
-              prefs().edit().putLong("used", prefs().getLong("used", 0) + now - prefs().getLong("since", now))
-                  .putBoolean("mine", false).apply();
+              prefs().edit().putLong("used:" + k, prefs().getLong("used:" + k, 0) + now - prefs().getLong("since:" + k, now))
+                  .putBoolean("mine:" + k, false).apply();
             }
-            long interval() {
-              Calendar c = Calendar.getInstance();
-              int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-              int f = prefs().getInt("from", 9) * 60, t = prefs().getInt("to", 15) * 60;
-              boolean inside = f == t || (f < t ? min >= f && min < t : min >= f || min < t);
-              if (inside) return prefs().getInt("every", 5) * 60000L;
-              int untilStart = (f - min + 1440) % 1440;
-              return Math.min(prefs().getInt("everyOut", 30), Math.max(1, untilStart)) * 60000L;
-            }
-            void finish(int id, String s) {
+            void finish(int id, String s, long wait) {
               String at = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
-              prefs().edit().putString("result", at + " " + s).apply();
-              performGlobalAction(GLOBAL_ACTION_HOME);
+              prefs().edit().putString("result", at + s).apply();
+              Intent back = new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+              if (ask != null) back.putExtra("fail", ask);
+              ask = null;
+              startActivity(back);
               later(id, 1500, () -> {
                 if (screen != null && screen.isHeld()) screen.release();
                 if (wasOff) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
               });
-              long now = System.currentTimeMillis(), wait = interval();
-              long due = 0;
-              if (prefs().getBoolean("mine", false)) {
-                long since = prefs().getLong("since", now);
-                long pump = prefs().getInt("pump", 0) * 60000L, total = prefs().getInt("total", 0) * 60000L;
-                if (pump > 0) due = since + pump;
-                if (total > 0) {
-                  long end = since + total - prefs().getLong("used", 0);
-                  due = due == 0 ? end : Math.min(due, end);
-                }
-              } else if (prefs().getBoolean("session", false)) due = prefs().getLong("restUntil", 0);
-              if (due > 0) wait = Math.max(30000, Math.min(wait, due - now - 25000));
               later(id, (int) wait, () -> wake(id));
             }
           }
