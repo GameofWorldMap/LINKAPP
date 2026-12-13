@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 21; versionName '2.1' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 23; versionName '2.3' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -170,6 +170,8 @@ jobs:
               scroll.post(() -> scroll.scrollTo(0, y));
             }
             void group(LinearLayout box, int i) {
+                  String warn = normalize(g);
+                  if (!warn.isEmpty()) text(box, warn);
               JSONObject g = groups.optJSONObject(i);
               JSONArray t = g.optJSONArray("targets");
               text(box, "━━ NHÓM " + (i + 1) + (g.optBoolean("active", true) ? " (đang chọn chạy)" : " (đã dừng)") + " ━━\nNguồn: " + g.optString("app", "chưa chọn"));
@@ -397,6 +399,77 @@ jobs:
                 keep(); render();
               }, () -> {});
             }
+            static String plain(String x) {
+              return java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "")
+                  .replace('đ', 'd').replace('Đ', 'D').toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+            }
+            static String unitName(String u) {
+              for (String k : new String[] {"%", "kWh", "kW", "W", "V", "A", "°C"}) if (k.equalsIgnoreCase(u.trim())) return k;
+              return u.trim();
+            }
+            // The trung ten (bo qua hoa/thuong, dau); uu tien dung don vi
+            JSONObject find(JSONArray list, String name, String unit) {
+              JSONObject found = null;
+              for (int i = 0; i < list.length(); i++) {
+                JSONObject c = list.optJSONObject(i);
+                if (!plain(c.optString("name")).equals(plain(name))) continue;
+                if (unitName(c.optString("unit")).equalsIgnoreCase(unit)) return c;
+                if (found == null) found = c;
+              }
+              return found;
+            }
+            // Dong bo lien ket voi the da luu. Tra ve cac canh bao can nguoi dung xem
+            String normalize(JSONObject g) {
+              Set<String> warn = new LinkedHashSet<>(), fixed = new LinkedHashSet<>();
+              String before = g.toString();
+              JSONArray rules = g.optJSONArray("rules"), src = cards(g.optString("pkg"));
+              int every = g.optInt("every", 5), ok = Math.max(2, Math.min(360, every));
+              if (every != ok) { put(g, "every", ok); fixed.add("Chu kỳ quét thành " + ok + " phút"); }
+              for (int k = 0; k < rules.length(); k++) {
+                JSONObject r = rules.optJSONObject(k);
+                JSONObject dev = find(cards(r.optString("pkg")), r.optString("dev"), "");
+                if (dev == null) warn.add("Không còn thẻ thiết bị “" + r.optString("dev") + "”");
+                else put(r, "dev", dev.optString("name"));
+                List<JSONObject> conds = new ArrayList<>();
+                conds.add(r);
+                JSONArray and = r.optJSONArray("and");
+                for (int i = 0; and != null && i < and.length(); i++) conds.add(and.optJSONObject(i));
+                for (JSONObject e : conds) {
+                  String old = unitName(e.optString("unit"));
+                  JSONObject c = find(src, e.optString("src"), old);
+                  if (c == null) { warn.add("Không còn thẻ nguồn “" + e.optString("src") + "”"); continue; }
+                  String unit = unitName(c.optString("unit"));
+                  double v = e.optDouble("val", 0);
+                  if (old.equals("kW") && unit.equals("W")) v *= 1000;
+                  else if (old.equals("W") && unit.equals("kW")) v /= 1000;
+                  else if (!old.equals(unit)) warn.add(c.optString("name") + ": đơn vị đổi từ " + old + " sang " + unit + ", kiểm tra lại ngưỡng " + e.optString("val"));
+                  if (unit.equals("%") && (v > 100 || v < 0)) { v = Math.max(0, Math.min(100, v)); fixed.add(c.optString("name") + ": ngưỡng đưa về 0-100%"); }
+                  if (unit.equals("W") && v > 0 && v < 20) warn.add(c.optString("name") + " " + v + "W rất nhỏ, có phải ý bạn là kW?");
+                  if (unit.equals("kW") && v >= 100) warn.add(c.optString("name") + " " + v + "kW rất lớn, có phải ý bạn là W?");
+                  if (unit.isEmpty()) warn.add(c.optString("name") + ": thẻ chưa có đơn vị");
+                  put(e, "src", c.optString("name")); put(e, "unit", unit);
+                  put(e, "page", c.optInt("page")); put(e, "val", v);
+                }
+              }
+              // Bo lien ket trung lap (giu cai moi nhat), bao nguong BAT/TAT chong nhau
+              for (int i = rules.length() - 1; i >= 0; i--)
+                for (int k = i - 1; k >= 0; k--) {
+                  JSONObject a = rules.optJSONObject(i), b = rules.optJSONObject(k);
+                  boolean same = true;
+                  for (String f : new String[] {"pkg", "dev", "src", "unit"}) same &= a.optString(f).equals(b.optString(f));
+                  if (!same || a.has("and") || b.has("and")) continue;
+                  if (a.optInt("act") == b.optInt("act")) {
+                    if (a.optString("op").equals(b.optString("op"))) { rules.remove(k); i--; fixed.add("Bỏ liên kết trùng của " + a.optString("dev")); }
+                  } else if (!a.optString("op").equals(b.optString("op"))) {
+                    JSONObject hi = a.optString("op").equals(">=") ? a : b, lo = hi == a ? b : a;
+                    if (lo.optDouble("val") >= hi.optDouble("val"))
+                      warn.add(a.optString("dev") + ": ngưỡng BẬT và TẮT chồng nhau, liên kết TẮT sẽ được ưu tiên");
+                  }
+                }
+              if (!g.toString().equals(before)) prefs().edit().putString("groups", groups.toString()).apply();
+              if (!fixed.isEmpty()) toast("Đã tự chỉnh: " + String.join("; ", fixed));
+              return warn.isEmpty() ? "" : "⚠ " + String.join("\n⚠ ", warn);
+            }
             void half(LinearLayout row, String label, Runnable r) {
               Button x = new Button(this);
               x.setText(label);
@@ -455,7 +528,18 @@ jobs:
             }
             Spinner spin(LinearLayout v, List<String> items) {
               Spinner x = new Spinner(this);
-              x.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items));
+              int color = new EditText(this).getCurrentTextColor();
+              x.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, items) {
+                // O dang chon: tu ve chu de luon nhin thay
+                public android.view.View getView(int i, android.view.View old, android.view.ViewGroup parent) {
+                  TextView t = new TextView(getContext());
+                  t.setText(getItem(i));
+                  t.setTextSize(18);
+                  t.setTextColor(color);
+                  t.setPadding(12, 24, 12, 24);
+                  return t;
+                }
+              });
               v.addView(x);
               return x;
             }
