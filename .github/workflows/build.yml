@@ -6,8 +6,6 @@ jobs:
     steps:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17'}
-      - uses: actions/cache@v4
-        with: {path: ~/.android/debug.keystore, key: botbom-debug-key}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.7'}
       - name: Tao ma nguon
@@ -19,12 +17,14 @@ jobs:
           include ':app'
           EOF
           echo 'android.useAndroidX=true' > gradle.properties
+          echo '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' | base64 -d > app/botbom.p12
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' version '8.5.2' }
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 26; versionName '2.6' }
+            signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 27; versionName '2.7' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
