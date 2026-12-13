@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 18; versionName '1.8' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 20; versionName '2.0' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -174,6 +174,7 @@ jobs:
               JSONArray t = g.optJSONArray("targets");
               text(box, "━━ NHÓM " + (i + 1) + (g.optBoolean("active", true) ? " (đang chọn chạy)" : " (đã dừng)") + " ━━\nNguồn: " + g.optString("app", "chưa chọn"));
               text(box, "🕒 " + prefs().getString("status:" + g.optString("gid"), "Chưa cập nhật"));
+              board(box, g);
               TableLayout cyc = table(box);
               cell(cyc, "Chu kỳ quét (phút)", g, "every", 5);
               button(box, "Chọn app nguồn", () -> pick((pkg, app) -> { put(g, "pkg", pkg); put(g, "app", app); }));
@@ -194,17 +195,8 @@ jobs:
                     savers.clear(); keep(); if (!complete()) halt(); render();
                   });
                 }
-                JSONArray rules = g.optJSONArray("rules");
-                for (int j = 0; j < rules.length(); j++) {
-                  final int n = j;
-                  JSONObject r = rules.optJSONObject(j);
-                  button(box, "🔗 " + r.optString("src") + " " + r.optString("op") + " " + r.optString("val") + r.optString("unit")
-                      + " → " + (r.optInt("act") == 1 ? "BẬT " : "TẮT ") + r.optString("dev") + "   ✕", () ->
-                      new AlertDialog.Builder(this).setMessage("Xóa liên kết này?")
-                          .setPositiveButton("Xóa", (a, b) -> { keep(); rules.remove(n); keep(); if (!complete()) halt(); render(); })
-                          .setNegativeButton("Không", null).show());
-                }
-                button(box, "+ Liên kết thẻ", () -> link(g));
+              diagram(box, g);
+              button(box, "+ Liên kết thẻ", () -> link(g, -1));
               button(box, "Xóa nhóm", () -> { keep(); groups.remove(i); savers.clear(); keep(); if (!complete()) halt(); render(); });
                 TableLayout c = table(box);
                 cell(c, "Trễ giữa các đích (giây)", g, "delay", 10);
@@ -232,6 +224,178 @@ jobs:
                 toast("Đã dừng nhóm " + (i + 1) + ". Kiểm tra và tắt thiết bị nếu đang bật.");
                 render();
               });
+            }
+            // Bang the: gia tri moi nhat va lien ket den thao tac
+            void board(LinearLayout box, JSONObject g) {
+              String pkg = g.optString("pkg");
+              JSONObject vals;
+              try { vals = new JSONObject(prefs().getString("vals:" + g.optString("gid"), "{}")); }
+              catch (JSONException e) { vals = new JSONObject(); }
+              TableLayout tb = new TableLayout(this);
+              tb.setColumnShrinkable(0, true);
+              tb.setColumnShrinkable(2, true);
+              tb.setColumnStretchable(2, true);
+              box.addView(tb);
+              line(tb, "THẺ", "GIÁ TRỊ", "LIÊN KẾT");
+              JSONArray src = cards(pkg), rules = g.optJSONArray("rules"), t = g.optJSONArray("targets");
+              for (int i = 0; i < src.length(); i++) {
+                JSONObject c = src.optJSONObject(i);
+                String name = c.optString("name");
+                StringBuilder links = new StringBuilder();
+                for (int k = 0; k < rules.length(); k++) {
+                  JSONObject r = rules.optJSONObject(k);
+                  if (!r.optString("src").equals(name)) continue;
+                  if (links.length() > 0) links.append('\n');
+                  links.append(cond(r, false))
+                      .append(" → ").append(r.optInt("act") == 1 ? "BẬT " : "TẮT ").append(r.optString("dev"));
+                }
+                line(tb, name, vals.optString(name, c.optString("val", "—")), links.toString());
+              }
+              for (int j = 0; j < t.length(); j++) {
+                String to = t.optJSONObject(j).optString("pkg");
+                JSONArray list = cards(to);
+                for (int i = 0; i < list.length(); i++) {
+                  JSONObject c = list.optJSONObject(i);
+                  String name = c.optString("name");
+                  int seen = prefs().getInt("seen:" + to + "|" + name, -1);
+                  line(tb, name, seen == 1 ? "Đang bật" : seen == 0 ? "Đang tắt" : c.optString("val", "—"),
+                      t.optJSONObject(j).optString("app"));
+                }
+              }
+            }
+            void line(TableLayout tb, String a, String b, String c) {
+              TableRow row = new TableRow(this);
+              for (String x : new String[] {a, b, c}) {
+                TextView v = new TextView(this);
+                v.setText(x);
+                v.setPadding(6, 10, 14, 10);
+                row.addView(v);
+              }
+              tb.addView(row);
+            }
+            String cond(JSONObject r, boolean full) {
+              StringBuilder b = new StringBuilder();
+              if (full) b.append(r.optString("src"));
+              b.append(r.optString("op")).append(r.optString("val")).append(r.optString("unit"));
+              JSONArray and = r.optJSONArray("and");
+              for (int i = 0; and != null && i < and.length(); i++) {
+                JSONObject e = and.optJSONObject(i);
+                b.append(" VÀ ").append(e.optString("src")).append(e.optString("op")).append(e.optString("val")).append(e.optString("unit"));
+              }
+              return b.toString();
+            }
+            // So do: the nguon ben trai, thiet bi ben phai, bam duong noi de sua
+            void diagram(LinearLayout box, JSONObject g) {
+              JSONArray rules = g.optJSONArray("rules"), t = g.optJSONArray("targets"), a = cards(g.optString("pkg"));
+              List<String> left = new ArrayList<>(), right = new ArrayList<>(), keys = new ArrayList<>();
+              for (int i = 0; i < a.length(); i++) left.add(a.optJSONObject(i).optString("name"));
+              for (int j = 0; j < t.length(); j++) {
+                String pkg = t.optJSONObject(j).optString("pkg");
+                JSONArray b = cards(pkg);
+                for (int i = 0; i < b.length(); i++) {
+                  keys.add(pkg + "|" + b.optJSONObject(i).optString("name"));
+                  right.add(b.optJSONObject(i).optString("name"));
+                }
+              }
+              for (int k = 0; k < rules.length(); k++) {
+                JSONObject r = rules.optJSONObject(k);
+                if (!left.contains(r.optString("src"))) left.add(r.optString("src"));
+                String key = r.optString("pkg") + "|" + r.optString("dev");
+                if (!keys.contains(key)) { keys.add(key); right.add(r.optString("dev")); }
+              }
+              if (left.isEmpty() && right.isEmpty()) return;
+              float dp = getResources().getDisplayMetrics().density;
+              float rowH = 72 * dp;
+              int high = (int) (Math.max(left.size(), right.size()) * rowH);
+              android.view.View map = new android.view.View(this) {
+                final List<float[]> wires = new ArrayList<>();
+                protected void onMeasure(int w, int h) { setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), high); }
+                void node(android.graphics.Canvas c, android.graphics.Paint pen, String name, float x, int i) {
+                  pen.setStyle(android.graphics.Paint.Style.STROKE);
+                  pen.setColor(0xFF888888);
+                  c.drawRoundRect(x, i * rowH + 6 * dp, x + getWidth() * 0.3f, (i + 1) * rowH - 6 * dp, 8 * dp, 8 * dp, pen);
+                  pen.setStyle(android.graphics.Paint.Style.FILL);
+                  String text = name.length() > 16 ? name.substring(0, 15) + "…" : name;
+                  c.drawText(text, x + 5 * dp, i * rowH + rowH / 2 + 4 * dp, pen);
+                }
+                protected void onDraw(android.graphics.Canvas c) {
+                  android.graphics.Paint pen = new android.graphics.Paint(1);
+                  pen.setStrokeWidth(2.5f * dp);
+                  pen.setTextSize(12 * dp);
+                  for (int i = 0; i < left.size(); i++) node(c, pen, left.get(i), dp, i);
+                  for (int i = 0; i < right.size(); i++) node(c, pen, right.get(i), getWidth() * 0.7f - dp, i);
+                  wires.clear();
+                  for (int k = 0; k < rules.length(); k++) {
+                    JSONObject r = rules.optJSONObject(k);
+                    int l = left.indexOf(r.optString("src")), d = keys.indexOf(r.optString("pkg") + "|" + r.optString("dev"));
+                    float shift = (k % 5 - 2) * 9 * dp;
+                    float x1 = getWidth() * 0.3f, y1 = l * rowH + rowH / 2 + shift, x2 = getWidth() * 0.7f, y2 = d * rowH + rowH / 2 + shift;
+                    float at = 0.25f + 0.25f * (k % 3);
+                    float lx = x1 + (x2 - x1) * at, ly = y1 + (y2 - y1) * at;
+                    pen.setStyle(android.graphics.Paint.Style.FILL);
+                    pen.setColor(r.optInt("act") == 1 ? 0xFF2E7D32 : 0xFFC62828);
+                    c.drawLine(x1, y1, x2, y2, pen);
+                    c.drawCircle(x2, y2, 4 * dp, pen);
+                    JSONArray and = r.optJSONArray("and");
+                    c.drawText(r.optString("op") + r.optString("val") + r.optString("unit")
+                        + (and != null && and.length() > 0 ? " +" + and.length() : ""), lx - 20 * dp, ly - 4 * dp, pen);
+                    wires.add(new float[] {x1, y1, x2, y2});
+                  }
+                }
+                public boolean onTouchEvent(android.view.MotionEvent e) {
+                  int best = -1;
+                  double near = 20 * dp;
+                  for (int k = 0; k < wires.size(); k++) {
+                    float[] w = wires.get(k);
+                    float dx = w[2] - w[0], dy = w[3] - w[1];
+                    float u = Math.max(0, Math.min(1, ((e.getX() - w[0]) * dx + (e.getY() - w[1]) * dy) / (dx * dx + dy * dy)));
+                    double d = Math.hypot(e.getX() - w[0] - u * dx, e.getY() - w[1] - u * dy);
+                    if (d < near) { near = d; best = k; }
+                  }
+                  if (best < 0) return false;
+                  if (e.getAction() == android.view.MotionEvent.ACTION_UP) menu(g, best);
+                  return true;
+                }
+              };
+              box.addView(map);
+            }
+            void menu(JSONObject g, int k) {
+              JSONArray rules = g.optJSONArray("rules");
+              JSONObject r = rules.optJSONObject(k);
+              new AlertDialog.Builder(this)
+                  .setTitle(cond(r, true) + " → " + (r.optInt("act") == 1 ? "BẬT " : "TẮT ") + r.optString("dev"))
+                  .setItems(new String[] {"Sửa liên kết", "Thêm điều kiện (VÀ)", "Xóa các điều kiện thêm", "Xóa liên kết"}, (x, i) -> {
+                    if (i == 0) link(g, k);
+                    else if (i == 1) more(g, r);
+                    else {
+                      keep();
+                      if (i == 2) r.remove("and"); else rules.remove(k);
+                      keep(); if (!complete()) halt(); render();
+                    }
+                  }).show();
+            }
+            void more(JSONObject g, JSONObject r) {
+              keep();
+              JSONArray a = cards(g.optString("pkg"));
+              List<String> names = new ArrayList<>();
+              for (int i = 0; i < a.length(); i++) names.add(a.optJSONObject(i).optString("name"));
+              if (names.isEmpty()) { toast("Chưa có thẻ app nguồn"); return; }
+              LinearLayout v = column();
+              Spinner from = spin(v, names), op = spin(v, Arrays.asList(">=", "<="));
+              EditText val = input(v, "Ngưỡng", "");
+              val.setInputType(8194);
+              dialog("Thêm điều kiện (VÀ)", v, () -> {
+                JSONObject c = a.optJSONObject(from.getSelectedItemPosition()), e = new JSONObject();
+                try { put(e, "val", Double.parseDouble(val.getText().toString().replace(',', '.'))); }
+                catch (NumberFormatException x) { toast("Chưa nhập ngưỡng"); return; }
+                put(e, "src", c.optString("name")); put(e, "unit", c.optString("unit"));
+                put(e, "page", c.optInt("page")); put(e, "op", op.getSelectedItem());
+                JSONArray and = r.optJSONArray("and");
+                if (and == null) and = new JSONArray();
+                and.put(e);
+                put(r, "and", and);
+                keep(); render();
+              }, () -> {});
             }
             void half(LinearLayout row, String label, Runnable r) {
               Button x = new Button(this);
@@ -344,6 +508,7 @@ jobs:
                   JSONObject c = new JSONObject();
                   put(c, "name", name); put(c, "unit", units.get(i).getText().toString().trim());
                     put(c, "page", i < found ? list.optJSONObject(i).optInt("page") : 0);
+                    if (i < found) put(c, "val", list.optJSONObject(i).optString("val"));
                   out.put(c);
                 }
                 prefs().edit().putString("cards:" + pkg, out.toString()).apply();
@@ -358,7 +523,7 @@ jobs:
               });
             }
             // Hop doi sanh: the nguon -> thao tac tren the dich
-            void link(JSONObject g) {
+            void link(JSONObject g, int edit) {
               keep();
               List<JSONObject> src = new ArrayList<>(), dst = new ArrayList<>();
               List<String> srcNames = new ArrayList<>(), dstNames = new ArrayList<>(), dstPkg = new ArrayList<>();
@@ -407,6 +572,17 @@ jobs:
               text(v, "Thời gian tắt giữa lần chạy (phút)");
               EditText rest = input(v, "", "0");
               pump.setInputType(2); rest.setInputType(2);
+              JSONObject cur = edit < 0 ? null : g.optJSONArray("rules").optJSONObject(edit);
+              if (cur != null) {
+                for (int i = 0; i < src.size(); i++) if (src.get(i).optString("name").equals(cur.optString("src"))) from.setSelection(i);
+                for (int i = 0; i < dst.size(); i++)
+                  if (dstPkg.get(i).equals(cur.optString("pkg")) && dst.get(i).optString("name").equals(cur.optString("dev"))) to.setSelection(i);
+                op.setSelection(cur.optString("op").equals(">=") ? 0 : 1);
+                act.setSelection(cur.optInt("act") == 1 ? 0 : 1);
+                val.setText(cur.optString("val"));
+                pump.setText(cur.optString("pump", "0"));
+                rest.setText(cur.optString("rest", "0"));
+              }
               dialog("Liên kết thẻ", v, () -> {
                 JSONObject r = new JSONObject(), c = src.get(from.getSelectedItemPosition());
                 int d = to.getSelectedItemPosition();
@@ -419,7 +595,11 @@ jobs:
                 put(r, "pkg", dstPkg.get(d)); put(r, "dev", dst.get(d).optString("name"));
                 put(r, "page", c.optInt("page")); put(r, "dpage", dst.get(d).optInt("page"));
                 put(r, "pump", pm); put(r, "rest", rs);
-                g.optJSONArray("rules").put(r);
+                if (cur == null) g.optJSONArray("rules").put(r);
+                else {
+                  if (cur.has("and")) put(r, "and", cur.optJSONArray("and"));
+                  try { g.optJSONArray("rules").put(edit, r); } catch (JSONException x) {}
+                }
                 keep(); render();
               }, () -> {});
             }
@@ -528,6 +708,10 @@ jobs:
             }
             org.json.JSONArray saved() {
               try { return new org.json.JSONArray(prefs().getString("groups", "[]")); }
+              catch (org.json.JSONException e) { return new org.json.JSONArray(); }
+            }
+            org.json.JSONArray savedCards(String pkg) {
+              try { return new org.json.JSONArray(prefs().getString("cards:" + pkg, "[]")); }
               catch (org.json.JSONException e) { return new org.json.JSONArray(); }
             }
             static boolean usable(org.json.JSONObject o) {
@@ -828,7 +1012,7 @@ jobs:
             // Khoanh vung quanh diem cham va lay ten, don vi
             org.json.JSONObject card(List<Text.Line> lines, Rect box, int page) {
                 int x = box.centerX(), y = box.centerY();
-              String name = "", unit = "";
+              String name = "", unit = "", val = "";
               boolean device = false;
               StringBuilder all = new StringBuilder();
               double best = Double.MAX_VALUE, bestUnit = Double.MAX_VALUE;
@@ -838,15 +1022,15 @@ jobs:
                 String text = l.getText();
                 all.append(text).append("; ");
                 String n = norm(text);
-                if (n.contains("dang bat") || n.contains("dang tat")) { device = true; continue; }
+                if (n.contains("dang bat") || n.contains("dang tat")) { device = true; val = n.contains("dang bat") ? "Đang bật" : "Đang tắt"; continue; }
                 Matcher m = NUM.matcher(text);
-                if (m.find() && Math.hypot(a.centerX() - x, a.centerY() - y) < bestUnit) { bestUnit = Math.hypot(a.centerX() - x, a.centerY() - y); unit = m.group(2); }
+                if (m.find() && Math.hypot(a.centerX() - x, a.centerY() - y) < bestUnit) { bestUnit = Math.hypot(a.centerX() - x, a.centerY() - y); unit = m.group(2); if (!device) val = m.group(1) + unit; }
                 String label = NUM.matcher(text).replaceAll("").replaceAll("[:=]", "").trim();
                 double d = Math.hypot(a.centerX() - x, a.centerY() - y);
                 if (label.matches(".*\\p{L}{2,}.*") && d < best) { best = d; name = label; }
               }
               try {
-                return new org.json.JSONObject().put("name", name).put("unit", device ? "" : unit)
+                return new org.json.JSONObject().put("name", name).put("val", val).put("unit", device ? "" : unit)
                     .put("now", "(" + all + "trang " + (page + 1) + ")").put("page", page).put("box", box.flattenToString());
               } catch (org.json.JSONException e) { return null; }
             }
@@ -937,9 +1121,21 @@ jobs:
                 look(id, pkg, true, first -> {
                 int max = 0;
                 for (int j = 0; j < rules.length(); j++) max = Math.max(max, rules.optJSONObject(j).optInt("page"));
+                org.json.JSONArray cards = savedCards(pkg);
+                for (int j = 0; j < cards.length(); j++) max = Math.max(max, cards.optJSONObject(j).optInt("page"));
                 List<List<Text.Line>> got = new ArrayList<>();
                 got.add(first);
                 pages(id, max, got, () -> {
+                  org.json.JSONObject vals = new org.json.JSONObject();
+                  for (int j = 0; j < cards.length(); j++) {
+                    org.json.JSONObject cd = cards.optJSONObject(j);
+                    try {
+                      double v = value(got, new org.json.JSONObject().put("src", cd.optString("name"))
+                          .put("unit", cd.optString("unit")).put("page", cd.optInt("page")));
+                      vals.put(cd.optString("name"), Double.isNaN(v) ? "không đọc được" : v + cd.optString("unit"));
+                    } catch (org.json.JSONException e) {}
+                  }
+                  prefs().edit().putString("vals:" + o.optString("gid", "i" + i), vals.toString()).apply();
                   Calendar c = Calendar.getInstance();
                   int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
                   long next = o.optInt("every", 5);
@@ -966,6 +1162,13 @@ jobs:
                       double v = value(got, r);
                       if (Double.isNaN(v)) bad = true;
                       boolean hit = r.optString("op").equals(">=") ? v >= r.optDouble("val") : v <= r.optDouble("val");
+                      org.json.JSONArray and = r.optJSONArray("and");
+                      for (int n = 0; and != null && n < and.length(); n++) {
+                        org.json.JSONObject e = and.optJSONObject(n);
+                        double x = value(got, e);
+                        if (Double.isNaN(x)) bad = true;
+                        hit &= e.optString("op").equals(">=") ? x >= e.optDouble("val") : x <= e.optDouble("val");
+                      }
                       if (r.optInt("act") == 1) { hasOn = true; on |= hit; d = r; }
                       else { hasOff = true; off |= hit; }
                     }
