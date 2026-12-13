@@ -24,9 +24,9 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 15; versionName '1.5' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 16; versionName '1.6' }
           }
-          dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1'; implementation 'dev.rikka.shizuku:api:12.2.0'; implementation 'dev.rikka.shizuku:provider:12.2.0' }
+          dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -42,10 +42,6 @@ jobs:
                   <category android:name="android.intent.category.LAUNCHER"/>
                 </intent-filter>
               </activity>
-              <activity android:name=".VTest" android:exported="false"/>
-              <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="vn.botbom.shizuku"
-                  android:enabled="true" android:exported="true" android:multiprocess="false"
-                  android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
               <service android:name=".Reader" android:exported="false"
                   android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
                 <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
@@ -158,7 +154,6 @@ jobs:
               box.setPadding(30, 90, 30, 30);
               text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + "Tự động: " + (Reader.self != null && Reader.self.running ? "đang chạy" : "đã dừng") + "\n" + prefs().getString("result", ""));
               button(box, "Bật quyền Trợ năng", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-              button(box, "Thử màn hình ảo", () -> startActivity(new Intent(this, VTest.class)));
               button(box, "+ Tạo nhóm", () -> {
                 JSONObject g = new JSONObject();
                 put(g, "targets", new JSONArray());
@@ -452,106 +447,6 @@ jobs:
                 if (!number) put(o, key, v);
                 else try { put(o, key, Integer.parseInt(v)); } catch (NumberFormatException x) { put(o, key, -1); }
               });
-            }
-          }
-          EOF
-          cat > app/src/main/java/vn/botbom/VTest.java <<'EOF'
-          package vn.botbom;
-          import android.app.*;
-          import android.content.*;
-          import android.content.pm.*;
-          import android.graphics.*;
-          import android.hardware.display.*;
-          import android.media.*;
-          import android.os.*;
-          import android.widget.*;
-          import java.text.SimpleDateFormat;
-          import java.util.*;
-          import rikka.shizuku.Shizuku;
-
-          // Thu nghiem: mo app tren man hinh ao va xem co chup duoc khong
-          public class VTest extends Activity {
-            static VirtualDisplay display;
-            static Bitmap last;
-            static long lastAt;
-            static int frames;
-            static String log = "";
-            TextView info;
-            ImageView view;
-            public void onCreate(Bundle b) {
-              super.onCreate(b);
-              LinearLayout box = new LinearLayout(this);
-              box.setOrientation(LinearLayout.VERTICAL);
-              box.setPadding(30, 90, 30, 30);
-              add(box, "Chọn app và mở ẩn", this::choose);
-              add(box, "Xem ảnh mới nhất", this::refresh);
-              info = new TextView(this);
-              box.addView(info);
-              view = new ImageView(this);
-              view.setAdjustViewBounds(true);
-              box.addView(view);
-              ScrollView sv = new ScrollView(this);
-              sv.addView(box);
-              setContentView(sv);
-              refresh();
-            }
-            void add(LinearLayout box, String label, Runnable r) {
-              Button x = new Button(this);
-              x.setText(label);
-              x.setOnClickListener(v -> r.run());
-              box.addView(x);
-            }
-            void refresh() {
-              info.setText("Số khung hình: " + frames + (lastAt == 0 ? "" : "\nKhung cuối: "
-                  + new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date(lastAt))) + "\n" + log);
-              view.setImageBitmap(last);
-            }
-            void choose() {
-              try {
-                if (!Shizuku.pingBinder()) { log = "Shizuku chưa chạy"; refresh(); return; }
-                if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                  Shizuku.requestPermission(1); log = "Cho phép Shizuku rồi bấm lại"; refresh(); return;
-                }
-              } catch (Exception e) { log = "Lỗi Shizuku: " + e; refresh(); return; }
-              PackageManager pm = getPackageManager();
-              List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
-              apps.sort(new ResolveInfo.DisplayNameComparator(pm));
-              String[] names = new String[apps.size()];
-              for (int i = 0; i < names.length; i++) names[i] = apps.get(i).loadLabel(pm).toString();
-              new AlertDialog.Builder(this).setItems(names, (d, i) ->
-                  open(apps.get(i).activityInfo.packageName + "/" + apps.get(i).activityInfo.name)).show();
-            }
-            static void create() {
-              if (display != null) return;
-              ImageReader reader = ImageReader.newInstance(720, 1600, PixelFormat.RGBA_8888, 2);
-              reader.setOnImageAvailableListener(r -> {
-                try (Image img = r.acquireLatestImage()) {
-                  if (img == null) return;
-                  Image.Plane p = img.getPlanes()[0];
-                  Bitmap full = Bitmap.createBitmap(p.getRowStride() / p.getPixelStride(), 1600, Bitmap.Config.ARGB_8888);
-                  full.copyPixelsFromBuffer(p.getBuffer());
-                  last = Bitmap.createBitmap(full, 0, 0, 720, 1600);
-                  lastAt = System.currentTimeMillis();
-                  frames++;
-                }
-              }, new Handler(Looper.getMainLooper()));
-              DisplayManager dm = (DisplayManager) Reader.self.getSystemService(DISPLAY_SERVICE);
-              display = dm.createVirtualDisplay("botbom", 720, 1600, 280, reader.getSurface(),
-                  DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY | DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION);
-            }
-            void open(String component) {
-              if (Reader.self == null) { log = "Bật quyền Trợ năng trước"; refresh(); return; }
-              try {
-                create();
-                int id = display.getDisplay().getDisplayId();
-                Process p = Shizuku.newProcess(new String[] {"sh", "-c",
-                    "am start -S --display " + id + " -n '" + component + "' 2>&1"}, null, null);
-                Scanner out = new Scanner(p.getInputStream()).useDelimiter("\\A");
-                log = "Màn hình ảo " + id + "\n" + (out.hasNext() ? out.next() : "");
-                p.waitFor();
-              } catch (Exception e) { log = "Lỗi: " + e; }
-              new Handler(Looper.getMainLooper()).postDelayed(this::refresh, 8000);
-              refresh();
             }
           }
           EOF
