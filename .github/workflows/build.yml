@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 23; versionName '2.3' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 24; versionName '2.4' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -170,9 +170,9 @@ jobs:
               scroll.post(() -> scroll.scrollTo(0, y));
             }
             void group(LinearLayout box, int i) {
+              JSONObject g = groups.optJSONObject(i);
                   String warn = normalize(g);
                   if (!warn.isEmpty()) text(box, warn);
-              JSONObject g = groups.optJSONObject(i);
               JSONArray t = g.optJSONArray("targets");
               text(box, "━━ NHÓM " + (i + 1) + (g.optBoolean("active", true) ? " (đang chọn chạy)" : " (đã dừng)") + " ━━\nNguồn: " + g.optString("app", "chưa chọn"));
               text(box, "🕒 " + prefs().getString("status:" + g.optString("gid"), "Chưa cập nhật"));
