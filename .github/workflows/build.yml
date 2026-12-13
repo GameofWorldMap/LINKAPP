@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'vn.botbom'
             compileSdk 34
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 20; versionName '2.0' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 21; versionName '2.1' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -1248,7 +1248,7 @@ jobs:
             void off(String k) {
               if (!prefs().getBoolean("mine:" + k, false)) return;
               long now = System.currentTimeMillis();
-                  .putBoolean("mine:" + k, false).apply();
+              prefs().edit().putBoolean("mine:" + k, false).apply();
             }
             void finish(int id, String s, long wait) {
               String at = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
