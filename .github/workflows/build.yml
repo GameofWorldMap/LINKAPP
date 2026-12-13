@@ -1,0 +1,199 @@
+name: build-apk
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - name: Tao ma nguon
+        run: |
+          mkdir -p app/src/main/java/vn/botbom app/src/main/res/xml
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          echo 'android.useAndroidX=true' > gradle.properties
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'vn.botbom'
+            compileSdk 34
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 1; versionName '0.1' }
+          }
+          dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <queries><intent>
+              <action android:name="android.intent.action.MAIN"/>
+              <category android:name="android.intent.category.LAUNCHER"/>
+            </intent></queries>
+            <application android:label="Bot Bơm" android:theme="@android:style/Theme.DeviceDefault.Light">
+              <activity android:name=".Main" android:exported="true" android:launchMode="singleTask">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".Reader" android:exported="false"
+                  android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+                <meta-data android:name="android.accessibilityservice" android:resource="@xml/acc"/>
+              </service>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/xml/acc.xml <<'EOF'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canRetrieveWindowContent="true"
+              android:canTakeScreenshot="true"/>
+          EOF
+          cat > app/src/main/java/vn/botbom/Main.java <<'EOF'
+          package vn.botbom;
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.widget.*;
+          import java.util.*;
+
+          public class Main extends Activity {
+            TextView info;
+            public void onCreate(Bundle b) {
+              super.onCreate(b);
+              LinearLayout box = new LinearLayout(this);
+              box.setOrientation(LinearLayout.VERTICAL);
+              box.setPadding(40, 120, 40, 40);
+              info = new TextView(this);
+              info.setTextSize(18);
+              box.addView(info);
+              button(box, "1. Bật quyền Trợ năng", () ->
+                  startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+              button(box, "2. Add app nguồn", this::pick);
+              button(box, "3. Đọc % pin", () -> {
+                String pkg = prefs().getString("pkg", null);
+                if (Reader.self == null) toast("Chưa bật quyền Trợ năng");
+                else if (pkg == null) toast("Chưa chọn app");
+                else Reader.self.read(pkg);
+              });
+              setContentView(box);
+            }
+            protected void onResume() {
+              super.onResume();
+              info.setText("App nguồn: " + prefs().getString("name", "chưa chọn")
+                  + "\n" + prefs().getString("result", ""));
+            }
+            SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
+            void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+            void button(LinearLayout box, String text, Runnable r) {
+              Button x = new Button(this);
+              x.setText(text);
+              x.setOnClickListener(v -> r.run());
+              box.addView(x);
+            }
+            void pick() {
+              PackageManager pm = getPackageManager();
+              List<ResolveInfo> apps = pm.queryIntentActivities(
+                  new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+              apps.sort(new ResolveInfo.DisplayNameComparator(pm));
+              String[] names = new String[apps.size()];
+              for (int i = 0; i < names.length; i++) names[i] = apps.get(i).loadLabel(pm).toString();
+              new AlertDialog.Builder(this).setTitle("Chọn app").setItems(names, (d, i) -> {
+                prefs().edit().putString("pkg", apps.get(i).activityInfo.packageName)
+                    .putString("name", names[i]).remove("result").apply();
+                onResume();
+              }).show();
+            }
+          }
+          EOF
+          cat > app/src/main/java/vn/botbom/Reader.java <<'EOF'
+          package vn.botbom;
+          import android.accessibilityservice.AccessibilityService;
+          import android.content.Intent;
+          import android.graphics.*;
+          import android.os.*;
+          import android.view.Display;
+          import android.view.accessibility.*;
+          import com.google.mlkit.vision.common.InputImage;
+          import com.google.mlkit.vision.text.*;
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+          import java.text.*;
+          import java.util.*;
+          import java.util.regex.*;
+
+          public class Reader extends AccessibilityService {
+            static Reader self;
+            protected void onServiceConnected() { self = this; }
+            public boolean onUnbind(Intent i) { self = null; return false; }
+            public void onAccessibilityEvent(AccessibilityEvent e) {}
+            public void onInterrupt() {}
+
+            void read(String pkg) {
+              Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
+              if (open == null) { done("Không mở được app"); return; }
+              startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+              new Handler(Looper.getMainLooper()).postDelayed(() -> shoot(pkg), 12000);
+            }
+            void shoot(String pkg) {
+              AccessibilityNodeInfo root = getRootInActiveWindow();
+              if (root == null || !pkg.contentEquals(String.valueOf(root.getPackageName()))) {
+                done("App nguồn không ở trên màn hình"); return;
+              }
+              takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+                public void onSuccess(ScreenshotResult r) {
+                  Bitmap bmp = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace())
+                      .copy(Bitmap.Config.ARGB_8888, false);
+                  r.getHardwareBuffer().close();
+                  TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                      .process(InputImage.fromBitmap(bmp, 0))
+                      .addOnSuccessListener(t -> done(find(t)))
+                      .addOnFailureListener(e -> done("Lỗi OCR: " + e.getMessage()));
+                }
+                public void onFailure(int code) { done("Không chụp được màn hình, mã " + code); }
+              });
+            }
+            static boolean isKey(String s) {
+              String n = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
+                  .toLowerCase(Locale.ROOT).replace("pin mat troi", "");
+              return n.matches(".*\\b(pin|battery|capacity|soc|ac quy)\\b.*");
+            }
+            static String find(Text text) {
+              List<Text.Line> lines = new ArrayList<>();
+              for (Text.TextBlock b : text.getTextBlocks()) lines.addAll(b.getLines());
+              String best = null;
+              double bestD = Double.MAX_VALUE;
+              for (Text.Line l : lines) {
+                Matcher m = Pattern.compile("(\\d{1,3})\\s*%").matcher(l.getText());
+                Rect a = l.getBoundingBox();
+                while (a != null && m.find()) {
+                  if (Integer.parseInt(m.group(1)) > 100) continue;
+                  for (Text.Line k : lines) {
+                    Rect c = k.getBoundingBox();
+                    if (c == null || !isKey(k.getText())) continue;
+                    double h = Math.max(1, a.height());
+                    double dy = Math.abs(c.centerY() - a.centerY()) / h;
+                    double dx = Math.abs(c.centerX() - a.centerX()) / h;
+                    double d = k == l ? 0 : dy + dx * 0.3;
+                    if (dy <= 4 && d < bestD) { bestD = d; best = m.group(1); }
+                  }
+                }
+              }
+              return best == null ? "Không tìm thấy % pin" : "Pin: " + best + "%";
+            }
+            void done(String s) {
+              String now = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
+              getSharedPreferences("bot", MODE_PRIVATE).edit().putString("result", s + " (lúc " + now + ")").apply();
+              startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+          }
+          EOF
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with: {name: bot-bom-apk, path: app/build/outputs/apk/debug/app-debug.apk}
+
