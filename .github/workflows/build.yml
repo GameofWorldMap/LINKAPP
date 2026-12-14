@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 29; versionName '2.9' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 30; versionName '3.0' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -467,6 +467,22 @@ jobs:
             String normalize(JSONObject g) {
               Set<String> warn = new LinkedHashSet<>(), fixed = new LinkedHashSet<>();
               String before = g.toString();
+              // Don vi chung: the W chuyen sang kW, nguong duoc quy doi o phia duoi
+              JSONArray own = cards(g.optString("pkg"));
+              boolean moved = false;
+              for (int i = 0; i < own.length(); i++) {
+                JSONObject c = own.optJSONObject(i);
+                if (!unitName(c.optString("unit")).equals("W")) continue;
+                put(c, "unit", "kW");
+                String last = c.optString("val");
+                if (last.matches("-?\\d+([.,]\\d+)?[Ww]"))
+                  put(c, "val", Double.parseDouble(last.substring(0, last.length() - 1).replace(',', '.')) / 1000 + "kW");
+                moved = true;
+              }
+              if (moved) {
+                prefs().edit().putString("cards:" + g.optString("pkg"), own.toString()).apply();
+                fixed.add("Đơn vị W đổi sang kW");
+              }
               JSONArray rules = g.optJSONArray("rules"), src = cards(g.optString("pkg"));
               int every = g.optInt("every", 5), ok = Math.max(2, Math.min(360, every));
               if (every != ok) { put(g, "every", ok); fixed.add("Chu kỳ quét thành " + ok + " phút"); }
@@ -490,7 +506,7 @@ jobs:
                   else if (!old.equals(unit)) warn.add(c.optString("name") + ": đơn vị đổi từ " + old + " sang " + unit + ", kiểm tra lại ngưỡng " + e.optString("val"));
                   if (unit.equals("%") && (v > 100 || v < 0)) { v = Math.max(0, Math.min(100, v)); fixed.add(c.optString("name") + ": ngưỡng đưa về 0-100%"); }
                   if (unit.equals("W") && v > 0 && v < 20) warn.add(c.optString("name") + " " + v + "W rất nhỏ, có phải ý bạn là kW?");
-                  if (unit.equals("kW") && v >= 100) warn.add(c.optString("name") + " " + v + "kW rất lớn, có phải ý bạn là W?");
+                  if (unit.equals("kW") && v >= 30) warn.add(c.optString("name") + " " + v + "kW rất lớn, có phải ý bạn là W?");
                   if (unit.isEmpty()) warn.add(c.optString("name") + ": thẻ chưa có đơn vị");
                   put(e, "src", c.optString("name")); put(e, "unit", unit);
                   put(e, "page", c.optInt("page")); put(e, "val", v);
@@ -1305,7 +1321,7 @@ jobs:
                     devs.computeIfAbsent(r.optString("pkg") + "|" + r.optString("dev"), x -> new ArrayList<>()).add(r);
                     double v = value(got, r);
                     if (!Double.isNaN(v)) any = true;
-                    log.append(' ').append(r.optString("src")).append('=').append(Double.isNaN(v) ? "không đọc được" + why : v + r.optString("unit")).append(';');
+                    if (log.indexOf(" " + r.optString("src") + "=", mark) < 0) log.append(' ').append(r.optString("src")).append('=').append(Double.isNaN(v) ? "không đọc được" + why : v + r.optString("unit")).append(';');
                   }
                   if (any || (first != null && hasTime(first))) failSrc = 0;
                   else if (++failSrc == 2) ask = pkg;
