@@ -1634,4 +1634,52 @@ jobs:
               if (label == null || !showing(pkg)) { confirm(k, w, result == w, log); later(id, w == 1 ? delay * 1000 : 0, next); return; }
               // Trang thai chac chan chua doi: bam them mot lan vao chu trang thai cua chinh the do
               Path q = new Path();
-              q.mov
+              q.moveTo(label.centerX(), label.centerY());
+              gesture(q, 80);
+              stay(id, pkg, again2 -> {
+                confirm(k, w, state(again2, device(again2, dev)) == w, log);
+                later(id, w == 1 ? delay * 1000 : 0, next);
+              });
+            });
+              });
+            }
+            void stay(int id, String pkg, Consumer<List<Text.Line>> next) {
+              later(id, 5000, () -> {
+                if (showing(pkg)) ocr(id, next);
+                else next.accept(null);
+              });
+            }
+            void confirm(String k, int w, boolean ok, StringBuilder log) {
+              if (ok && w == 0) off(k);
+              if (ok) seen(k, w);
+              log.append(ok ? (w == 1 ? "đã BẬT" : "đã TẮT") : "đã bấm nhưng trạng thái KHÔNG đổi, KIỂM TRA!");
+            }
+            void seen(String k, int w) { prefs().edit().putInt("seen:" + k, w).putLong("seenAt:" + k, System.currentTimeMillis()).apply(); }
+            void off(String k) {
+              if (!prefs().getBoolean("mine:" + k, false)) return;
+              long now = System.currentTimeMillis();
+              prefs().edit().putBoolean("mine:" + k, false).apply();
+            }
+            void finish(int id, String s, long wait) {
+              String at = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
+              prefs().edit().putString("result", at + s).apply();
+              if (ask != null) {
+                startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("fail", ask));
+              } else {
+                Intent old = wasOff || front == null ? null : getPackageManager().getLaunchIntentForPackage(front);
+                if (old != null) startActivity(old.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                else performGlobalAction(GLOBAL_ACTION_HOME);
+              }
+              ask = null;
+              later(id, 1500, () -> {
+                if (screen != null && screen.isHeld()) screen.release();
+                if (wasOff) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+              });
+              later(id, waitMs(), () -> wake(id));
+            }
+          }
+          EOF
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with: {name: bot-bom-apk, path: app/build/outputs/apk/debug/app-debug.apk}
+
