@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 27; versionName '2.7' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 29; versionName '2.9' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -157,8 +157,16 @@ jobs:
                     String me = new android.content.ComponentName(this, Reader.class).flattenToString();
                     Bundle args = new Bundle();
                     args.putString(":settings:fragment_args_key", me);
-                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    try {
+                      // Thu mo thang trang cong tac cua Bot Bom
+                      startActivity(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                          .putExtra(Intent.EXTRA_COMPONENT_NAME, me));
+                    } catch (Exception x) {
+                      // May khong cho phep: mo Tro nang va nhac duong di
+                      toast("Chạm: Ứng dụng đã cài đặt → Bot Bơm → bật công tắc");
+                      startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                         .putExtra(":settings:fragment_args_key", me).putExtra(":settings:show_fragment_args", args));
+                    }
                   })
                   .setNegativeButton("Cài đặt/Ứng dụng/Bot Bơm", (a, b) -> startActivity(new Intent(
                       Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName()))))
@@ -223,7 +231,7 @@ jobs:
                 cell(c, "Trễ giữa các đích (giây)", g, "delay", 10);
               LinearLayout row = new LinearLayout(this);
               box.addView(row);
-              half(row, "▶ Chạy", () -> {
+              Button runBtn = half(row, "▶ Chạy", () -> {
                 keep();
                 if (Reader.self == null) { toast("Chưa bật quyền Trợ năng"); return; }
                 if (!g.has("pkg") || g.optJSONArray("rules").length() == 0) { toast("Nhóm cần đủ nguồn và đích"); return; }
@@ -237,7 +245,7 @@ jobs:
                 Reader.self.start(0);
                 render();
               });
-              half(row, "■ Dừng", () -> {
+              Button stopBtn = half(row, "■ Dừng", () -> {
                 put(g, "active", false);
                 keep();
                 if (!complete()) halt();
@@ -245,6 +253,18 @@ jobs:
                 toast("Đã dừng nhóm " + (i + 1) + ". Kiểm tra và tắt thiết bị nếu đang bật.");
                 render();
               });
+              // To mau nut theo trang thai thuc te, nhap nhay khi dang chay
+              boolean active = g.optBoolean("active", true);
+              boolean live = active && Reader.self != null && prefs().getBoolean("auto", false);
+              if (live) {
+                paint(runBtn, "● ĐANG CHẠY", 0xFF2E7D32);
+                android.view.animation.AlphaAnimation blink = new android.view.animation.AlphaAnimation(1f, 0.5f);
+                blink.setDuration(800);
+                blink.setRepeatMode(android.view.animation.Animation.REVERSE);
+                blink.setRepeatCount(android.view.animation.Animation.INFINITE);
+                runBtn.startAnimation(blink);
+              } else if (active) paint(runBtn, "▶ Chưa chạy - bấm lại", 0xFFEF6C00);
+              else paint(stopBtn, "■ ĐÃ DỪNG", 0xFFC62828);
             }
             // Bang the: gia tri moi nhat va lien ket den thao tac
             void board(LinearLayout box, JSONObject g) {
@@ -495,11 +515,17 @@ jobs:
               if (!fixed.isEmpty()) toast("Đã tự chỉnh: " + String.join("; ", fixed));
               return warn.isEmpty() ? "" : "⚠ " + String.join("\n⚠ ", warn);
             }
-            void half(LinearLayout row, String label, Runnable r) {
+            void paint(Button x, String label, int color) {
+              x.setText(label);
+              x.setTextColor(0xFFFFFFFF);
+              x.setBackgroundTintList(android.content.res.ColorStateList.valueOf(color));
+            }
+            Button half(LinearLayout row, String label, Runnable r) {
               Button x = new Button(this);
               x.setText(label);
               x.setOnClickListener(v -> r.run());
               row.addView(x, new LinearLayout.LayoutParams(0, -2, 1));
+              return x;
             }
             void halt() {
               prefs().edit().putBoolean("auto", false).apply();
