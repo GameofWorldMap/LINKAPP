@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 47; versionName '4.7' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 48; versionName '4.8' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -126,7 +126,7 @@ jobs:
             boolean complete() {
               for (int i = 0; i < groups.length(); i++) {
                 JSONObject g = groups.optJSONObject(i);
-                if (g.optBoolean("active", true) && g.has("pkg") && g.optJSONArray("rules").length() > 0) return true;
+                if (g.optBoolean("active", true) && (g.has("pkg") || g.optBoolean("clock")) && g.optJSONArray("rules").length() > 0) return true;
               }
               return false;
             }
@@ -135,7 +135,7 @@ jobs:
               for (int i = 0; i < groups.length(); i++) {
                 JSONObject g = groups.optJSONObject(i);
                 JSONArray t = g.optJSONArray("rules");
-                      if (!g.optBoolean("active", true) || !g.has("pkg") || t.length() == 0) continue;
+                      if (!g.optBoolean("active", true) || (!g.has("pkg") && !g.optBoolean("clock")) || t.length() == 0) continue;
                       int ev = g.optInt("every", 0);
                       if (ev < 2 || ev > 360) return "Chu kỳ quét: từ 2 đến 360 phút";
                 for (int j = 0; j < t.length(); j++) {
@@ -252,7 +252,7 @@ jobs:
               Button runBtn = half(row, "▶ Chạy", () -> {
                 keep();
                 if (Reader.self == null) { toast("Chưa bật quyền Trợ năng"); return; }
-                if (!g.has("pkg") || g.optJSONArray("rules").length() == 0) { toast("Nhóm cần đủ nguồn và đích"); return; }
+                if ((!g.has("pkg") && !g.optBoolean("clock")) || g.optJSONArray("rules").length() == 0) { toast("Nhóm cần đủ nguồn và đích"); return; }
                 boolean before = g.optBoolean("active", true);
                 put(g, "active", true);
                 String err = check();
@@ -262,7 +262,10 @@ jobs:
                 prefs().edit().remove("due:" + g.optString("gid")).apply();
                 JSONArray rs = g.optJSONArray("rules");
                 for (int k = 0; k < rs.length(); k++)
-                  prefs().edit().remove("seen:" + rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev")).apply();
+                  {
+                  String key = rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev");
+                  prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).apply();
+                }
                 Reader.self.start(0);
                 render();
               });
@@ -311,7 +314,7 @@ jobs:
                   links.append(cond(r, false))
                       .append(" → ").append(r.optInt("act") == 1 ? "BẬT " : "TẮT ").append(r.optString("dev"));
                 }
-                line(tb, name, vals.optString(name, c.optString("val", "—")), links.toString());
+                line(tb, name.equals(Reader.CLOCK) ? "Thời gian" : name, vals.optString(name, c.optString("val", "—")), links.toString());
                   if (name.equals(Reader.CLOCK)) tick((TextView) ((TableRow) tb.getChildAt(tb.getChildCount() - 1)).getChildAt(1));
               }
               for (int j = 0; j < t.length(); j++) {
@@ -333,7 +336,9 @@ jobs:
             }
             void tick(TextView v) {
               Calendar now = Calendar.getInstance();
-              v.setText(Reader.hhmm(now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)));
+              int day = now.get(Calendar.DAY_OF_WEEK);
+                v.setText(Reader.hhmm(now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)) + "\n" + (day == 1 ? "Chủ nhật" : "Thứ " + day)
+                    + "\n" + new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).format(now.getTime()));
               v.postDelayed(() -> { if (v.isAttachedToWindow()) tick(v); }, 5000);
             }
             void line(TableLayout tb, String a, String b, String c) {
@@ -404,6 +409,7 @@ jobs:
                   c.drawRoundRect(x, i * rowH + 6 * dp, x + getWidth() * 0.3f, (i + 1) * rowH - 6 * dp, 8 * dp, 8 * dp, pen);
                   pen.setStyle(android.graphics.Paint.Style.FILL);
                   pen.setColor(fill != 0 ? 0xFF212121 : 0xFF888888);
+                        if (name.equals(Reader.CLOCK)) name = "Thời gian";
                         String text = name.length() > 16 ? name.substring(0, 15) + "…" : name;
                   c.drawText(text, x + 5 * dp, i * rowH + rowH / 2 + 4 * dp, pen);
                 }
@@ -778,7 +784,7 @@ jobs:
               for (int i = 0; i < a.length(); i++) {
                 JSONObject c = a.optJSONObject(i);
                 
-                src.add(c); srcNames.add("#" + (i + 1) + " " + c.optString("name") + " (" + c.optString("unit") + ")");
+                src.add(c); srcNames.add("#" + (i + 1) + " " + (c.optString("name").equals(Reader.CLOCK) ? "Thời gian" : c.optString("name")) + " (" + c.optString("unit") + ")");
               }
               for (int j = 0; j < t.length(); j++) {
                 JSONObject d = t.optJSONObject(j);
@@ -797,6 +803,19 @@ jobs:
               EditText val = input(v, "Ngưỡng, ví dụ 50", "");
               val.setInputType(8194);
               EditText start = input(v, "Từ giờ, ví dụ 21:30", ""), end = input(v, "Đến giờ, ví dụ 05:30", "");
+              LinearLayout week = column();
+              week.setPadding(0, 0, 0, 0);
+              List<CheckBox> days = new ArrayList<>();
+              text(week, "Chọn thứ (bỏ trống = mọi ngày)");
+              LinearLayout line1 = new LinearLayout(this), line2 = new LinearLayout(this);
+              week.addView(line1); week.addView(line2);
+              for (String name : new String[] {"T2", "T3", "T4", "T5", "T6", "T7", "CN"}) {
+                CheckBox cb = new CheckBox(this);
+                cb.setText(name);
+                (days.size() < 4 ? line1 : line2).addView(cb);
+                days.add(cb);
+              }
+              v.addView(week);
               text(v, "Thao tác · Thẻ đích");
               Spinner act = spin(v, Arrays.asList("BẬT", "TẮT"));
               List<CheckBox> tos = new ArrayList<>();
@@ -814,7 +833,7 @@ jobs:
                 for (CheckBox cb : tos) if (cb.isChecked()) picked.add(cb.getText().toString());
                 boolean time = src.get(Math.max(0, from.getSelectedItemPosition())).optString("name").equals(Reader.CLOCK);
                 op.setVisibility(time ? 8 : 0); val.setVisibility(time ? 8 : 0);
-                start.setVisibility(time ? 0 : 8); end.setVisibility(time ? 0 : 8);
+                start.setVisibility(time ? 0 : 8); end.setVisibility(time ? 0 : 8); week.setVisibility(time ? 0 : 8);
                 preview.setText("Nếu " + from.getSelectedItem() + " " + (time ? "từ " + start.getText() + " đến " + end.getText() : op.getSelectedItem() + " " 
                   + val.getText() + src.get(Math.max(0, from.getSelectedItemPosition())).optString("unit"))
                   + " → " + act.getSelectedItem() + " " + (picked.isEmpty() ? "(chưa chọn thẻ đích)" : String.join(", ", picked)));
@@ -851,6 +870,7 @@ jobs:
                 act.setSelection(cur.optInt("act") == 1 ? 0 : 1);
                 if (cur.optString("op").equals("từ")) {
                   start.setText(Reader.hhmm(cur.optInt("val"))); end.setText(Reader.hhmm(cur.optInt("to")));
+                  for (int d = 0; d < 7; d++) days.get(d).setChecked((cur.optInt("days") & (1 << (d == 6 ? 1 : d + 2))) != 0);
                 } else val.setText(cur.optString("val"));
                 pump.setText(cur.optString("pump", "0"));
                 rest.setText(cur.optString("rest", "0"));
@@ -862,6 +882,9 @@ jobs:
                 if (time) {
                   if (begin < 0 || stop < 0 || begin == stop) { toast("Nhập giờ dạng 21:30, hai giờ phải khác nhau"); return; }
                   put(r, "val", begin); put(r, "to", stop);
+                  int mask = 0;
+                  for (int d = 0; d < 7; d++) if (days.get(d).isChecked()) mask |= 1 << (d == 6 ? 1 : d + 2);
+                  put(r, "days", mask);
                 } else try {
                   put(r, "val", Double.parseDouble(val.getText().toString().replace(',', '.')));
                 } catch (NumberFormatException x) { toast("Chưa nhập ngưỡng"); return; }
@@ -1000,7 +1023,7 @@ jobs:
             @SuppressWarnings("deprecation")
             void wake(int id) {
               plan();
-              if (todo.isEmpty()) { later(id, waitMs(), () -> wake(id)); return; }
+              if (todo.isEmpty() && timeWants().isEmpty()) { later(id, waitMs(), () -> wake(id)); return; }
               AccessibilityNodeInfo top = getRootInActiveWindow();
               front = top == null ? null : String.valueOf(top.getPackageName());
               PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -1019,7 +1042,9 @@ jobs:
             }
             static boolean usable(org.json.JSONObject o) {
               org.json.JSONArray r = o.optJSONArray("rules");
-              return o.optBoolean("active", true) && !o.optString("pkg").isEmpty() && r != null && r.length() > 0;
+              boolean sensor = false;
+                for (int j = 0; r != null && j < r.length(); j++) sensor |= !timeOnly(r.optJSONObject(j));
+                return o.optBoolean("active", true) && !o.optString("pkg").isEmpty() && sensor;
             }
             static Set<String> devices(org.json.JSONObject o) {
               Set<String> out = new HashSet<>();
@@ -1047,7 +1072,19 @@ jobs:
                 org.json.JSONObject o = g.optJSONObject(i);
                 if (usable(o)) best = Math.min(best, prefs().getLong("due:" + o.optString("gid", "i" + i), 0) - System.currentTimeMillis());
               }
-              return (int) Math.max(30000, best);
+              best = Math.max(30000, best);
+                Calendar c = Calendar.getInstance();
+                long now = c.get(Calendar.HOUR_OF_DAY) * 3600000L + c.get(Calendar.MINUTE) * 60000L + c.get(Calendar.SECOND) * 1000L;
+                for (Map.Entry<String, List<org.json.JSONObject>> e : timeRules().entrySet()) {
+                  for (org.json.JSONObject r : e.getValue())
+                    for (String edge : new String[] {"val", "to"}) {
+          long d = (r.optInt(edge) * 60000L - now + 86400000L) % 86400000L;
+          if (d > 0) best = Math.min(best, d + 1000);
+                    }
+                  // Lan truoc chua thao tac duoc: thu lai sau 5 phut
+                  if (prefs().contains("tpend:" + e.getKey())) best = Math.min(best, 300000L);
+                }
+                return (int) best;
             }
             void later(int id, int ms, Runnable r) { h.postDelayed(() -> { if (id == run) r.run(); }, ms); }
             static String norm(String s) {
@@ -1572,9 +1609,16 @@ jobs:
               } catch (org.json.JSONException e) { return null; }
             }
             static final String CLOCK = "Thời gian hệ thống";
+              static boolean timeOnly(org.json.JSONObject r) { return r.optString("op").equals("từ") && !r.has("and"); }
+              static String dayNames(int days) {
+                if (days == 0) return "";
+                StringBuilder b = new StringBuilder(" (");
+                for (int d = 2; d <= 8; d++) if ((days & (1 << (d == 8 ? 1 : d))) != 0) b.append(b.length() > 2 ? "," : "").append(d == 8 ? "CN" : "T" + d);
+                return b.append(')').toString();
+              }
               static String hhmm(int m) { return String.format(Locale.ROOT, "%02d:%02d", m / 60, m % 60); }
               static String term(org.json.JSONObject r) {
-                return r.optString("op").equals("từ") ? "từ " + hhmm(r.optInt("val")) + " đến " + hhmm(r.optInt("to"))
+                return r.optString("op").equals("từ") ? "từ " + hhmm(r.optInt("val")) + " đến " + hhmm(r.optInt("to")) + dayNames(r.optInt("days"))
                     : r.optString("op") + r.optString("val") + r.optString("unit");
               }
               // Khung gio duoc phep qua nua dem (21:30 den 05:30)
@@ -1680,6 +1724,12 @@ jobs:
             void read(int id, org.json.JSONArray g, int i, Map<String, int[]> want, StringBuilder log, long wait) {
               if (i == g.length()) {
                   // Gom cac the cung app dung canh nhau (va theo trang) de chi mo app 1 lan
+                  for (Map.Entry<String, int[]> tw : timeWants().entrySet()) {
+                    int code = tw.getValue()[0];
+                    prefs().edit().putInt("tpend:" + tw.getKey(), code).remove("seen:" + tw.getKey()).apply();
+                    want.put(tw.getKey(), new int[] {code, tw.getValue()[1], tw.getValue()[2]});
+                    log.append("\n→ ").append(tw.getKey().substring(tw.getKey().indexOf('|') + 1)).append(code == 1 ? ": đến giờ BẬT" : ": đến giờ TẮT");
+                  }
                   List<Map.Entry<String, int[]>> order = new ArrayList<>(want.entrySet());
                   order.sort((a, b) -> {
                     int c = a.getKey().substring(0, a.getKey().indexOf('|')).compareTo(b.getKey().substring(0, b.getKey().indexOf('|')));
@@ -1723,16 +1773,9 @@ jobs:
                   boolean any = false;
                   for (int j = 0; j < rules.length(); j++) {
                     org.json.JSONObject r = rules.optJSONObject(j);
+                  if (timeOnly(r)) continue; // khung gio chay theo lich rieng
                     devs.computeIfAbsent(r.optString("pkg") + "|" + r.optString("dev"), x -> new ArrayList<>()).add(r);
-                  // Den moc gio thi quet ngay, khong cho het chu ky
-                  if (r.optString("op").equals("từ")) {
-                    int clockNow = (int) value(got, r);
-                    for (String edge : new String[] {"val", "to"}) {
-                      int wait1 = (r.optInt(edge) - clockNow + 1440) % 1440;
-                      if (wait1 > 0) next = Math.min(next, wait1);
-                    }
-                  }
-                    double v = value(got, r);
+                  double v = value(got, r);
                     if (!Double.isNaN(v) && !r.optString("src").equals(CLOCK)) any = true;
                     if (log.indexOf(" " + r.optString("src") + "=", mark) < 0) log.append(' ').append(r.optString("src")).append('=').append(Double.isNaN(v) ? "không đọc được" + why : r.optString("src").equals(CLOCK) ? hhmm((int) v) : v + r.optString("unit")).append(';');
                   }
@@ -1779,6 +1822,7 @@ jobs:
                   : off ? "không bật vì liên kết TẮT đang đạt" : session && w == 0 ? "đang nghỉ giữa lần chạy"
                   : !hasOn ? "không có liên kết BẬT" : "chưa đạt điều kiện BẬT");
               prefs().edit().putBoolean("met:" + k, w == 1).apply();
+              if (w == 0 && held(k)) w = -1; // dang trong khung gio thi khong tat
               int[] old = want.get(k);
                     int delay = o.optInt("delay", 10);
                     if (old == null || w == 2 || (w == 0 && old[0] != 2) || (w == 1 && old[0] == -1)) want.put(k, new int[] {w, delay, dv.getValue().get(0).optInt("dpage")});
@@ -1894,7 +1938,62 @@ jobs:
               if (ok) seen(k, w);
               log.append(ok ? (w == 1 ? "đã BẬT" : "đã TẮT") : "đã bấm nhưng trạng thái KHÔNG đổi, KIỂM TRA!");
             }
-            void seen(String k, int w) { prefs().edit().putInt("seen:" + k, w).putLong("seenAt:" + k, System.currentTimeMillis()).apply(); }
+            // Cac lien ket khung gio cua nhom dang chay, gom theo thiet bi
+              Map<String, List<org.json.JSONObject>> timeRules() {
+                Map<String, List<org.json.JSONObject>> out = new LinkedHashMap<>();
+                org.json.JSONArray g = saved();
+                for (int i = 0; i < g.length(); i++) {
+                  org.json.JSONObject o = g.optJSONObject(i);
+                  org.json.JSONArray r = o.optJSONArray("rules");
+                  for (int j = 0; o.optBoolean("active", true) && r != null && j < r.length(); j++) {
+                    org.json.JSONObject x = r.optJSONObject(j);
+                    if (timeOnly(x)) out.computeIfAbsent(x.optString("pkg") + "|" + x.optString("dev"), n -> new ArrayList<>()).add(x);
+                  }
+                }
+                return out;
+              }
+              // 1 = dang trong khung BAT, 2 = dang trong khung TAT, 0 = ngoai khung
+              static int code(List<org.json.JSONObject> rules) {
+                int out = 0;
+                Calendar c = Calendar.getInstance();
+                int now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+                for (org.json.JSONObject r : rules) {
+                  if (!test(r, now)) continue;
+                  int day = c.get(Calendar.DAY_OF_WEEK);
+                  // Khung qua dem: sau 0 gio van tinh theo thu cua ngay bat dau
+                  if (r.optInt("val") > r.optInt("to") && now < r.optInt("to")) day = day == 1 ? 7 : day - 1;
+                  int days = r.optInt("days");
+                  if (days != 0 && (days & (1 << day)) == 0) continue;
+                  if (r.optInt("act") == 0) return 2;
+                  out = 1;
+                }
+                return out;
+              }
+              boolean held(String k) {
+                List<org.json.JSONObject> r = timeRules().get(k);
+                return r != null && code(r) == 1;
+              }
+              // Chi tra ve thiet bi vua den gio BAT hoac vua het gio: {lenh, tre, trang}
+              Map<String, int[]> timeWants() {
+                Map<String, int[]> out = new LinkedHashMap<>();
+                for (Map.Entry<String, List<org.json.JSONObject>> e : timeRules().entrySet()) {
+                  String k = e.getKey();
+                  int now = code(e.getValue()), last = prefs().getInt("ton:" + k, 0);
+                  int page = e.getValue().get(0).optInt("dpage");
+                  if (now == 0 && last != 0) {
+                    // Het khung: tat 1 lan, tru khi lien ket so lieu dang giu thiet bi bat
+                    if (last == 1 && !prefs().getBoolean("met:" + k, false)) out.put(k, new int[] {2, 3, page});
+                    else if (last == 1) prefs().edit().putBoolean("met:" + k, false).putInt("ton:" + k, 0).apply();
+                    else prefs().edit().putInt("ton:" + k, 0).apply();
+                  } else if (now != 0 && now != last) out.put(k, new int[] {now, 3, page});
+                }
+                return out;
+              }
+              void seen(String k, int w) {
+                int code = prefs().getInt("tpend:" + k, -1);
+                if (code >= 0 && (w == 1) == (code == 1))
+                  prefs().edit().putInt("ton:" + k, w == 1 ? 1 : held(k) || code == 2 && code(timeRules().getOrDefault(k, new ArrayList<>())) == 2 ? 2 : 0)
+          .putBoolean("met:" + k, w == 1).remove("tpend:" + k).apply(); prefs().edit().putInt("seen:" + k, w).putLong("seenAt:" + k, System.currentTimeMillis()).apply(); }
             void off(String k) {
               if (!prefs().getBoolean("mine:" + k, false)) return;
               long now = System.currentTimeMillis();
