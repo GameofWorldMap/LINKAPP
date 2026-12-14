@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 46; versionName '4.6' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 47; versionName '4.7' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -1726,9 +1726,9 @@ jobs:
                     devs.computeIfAbsent(r.optString("pkg") + "|" + r.optString("dev"), x -> new ArrayList<>()).add(r);
                   // Den moc gio thi quet ngay, khong cho het chu ky
                   if (r.optString("op").equals("từ")) {
-                    int t = (int) value(got, r);
+                    int clockNow = (int) value(got, r);
                     for (String edge : new String[] {"val", "to"}) {
-                      int wait1 = (r.optInt(edge) - t + 1440) % 1440;
+                      int wait1 = (r.optInt(edge) - clockNow + 1440) % 1440;
                       if (wait1 > 0) next = Math.min(next, wait1);
                     }
                   }
