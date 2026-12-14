@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 32; versionName '3.2' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 33; versionName '3.3' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -243,6 +243,9 @@ jobs:
                 keep();
                 prefs().edit().putBoolean("auto", true).apply();
                 prefs().edit().remove("due:" + g.optString("gid")).apply();
+                JSONArray rs = g.optJSONArray("rules");
+                for (int k = 0; k < rs.length(); k++)
+                  prefs().edit().remove("seen:" + rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev")).apply();
                 Reader.self.start(0);
                 render();
               });
@@ -1491,7 +1494,13 @@ jobs:
                         prefs().edit().putLong("rest:" + k, now + d.optInt("rest") * 60000L).apply();
                       } else if (!mine && now + 30000 < prefs().getLong("rest:" + k, 0)) w = 0;
                     }
-                    int[] old = want.get(k);
+                    // Ghi ro ly do de de kiem tra
+              String dn = dv.getValue().get(0).optString("dev");
+              log.append("\n→ ").append(dn).append(": ").append(
+                  w == 1 ? "đủ điều kiện BẬT" : bad ? "không bật vì có thẻ không đọc được"
+                  : off ? "không bật vì liên kết TẮT đang đạt" : session && w == 0 ? "đang nghỉ giữa lần chạy"
+                  : !hasOn ? "không có liên kết BẬT" : "chưa đạt điều kiện BẬT");
+              int[] old = want.get(k);
                     int delay = o.optInt("delay", 10);
                     if (old == null || w == 2 || (w == 0 && old[0] != 2) || (w == 1 && old[0] == -1)) want.put(k, new int[] {w, delay, dv.getValue().get(0).optInt("dpage")});
                   // Thuc day som khi den gio bat/tat
@@ -1518,7 +1527,7 @@ jobs:
               int page = list.get(i).getValue()[2];
               Runnable next = () -> act(id, list, i + 1, log, wait);
               if (raw != 1 && raw != 2 && !(raw == 0 && mine)) { next.run(); return; }
-              if (prefs().getInt("seen:" + k, -1) == w && System.currentTimeMillis() - prefs().getLong("seenAt:" + k, 0) < 30 * 60000) { next.run(); return; }
+              if (w == 0 && prefs().getInt("seen:" + k, -1) == w && System.currentTimeMillis() - prefs().getLong("seenAt:" + k, 0) < 30 * 60000) { next.run(); return; }
               String pkg = k.substring(0, k.indexOf('|')), dev = k.substring(k.indexOf('|') + 1);
               seek(id, pkg, page, lines -> {
                 Rect r = device(lines, dev);
