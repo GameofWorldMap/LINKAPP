@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 37; versionName '3.7' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 40; versionName '4.0' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -364,7 +364,14 @@ jobs:
               }
               if (left.isEmpty() && right.isEmpty()) return;
               float dp = getResources().getDisplayMetrics().density;
-              float rowH = 72 * dp;
+              int most = 1;
+              for (int k = 0; k < rules.length(); k++) {
+                int same = 0;
+                for (int m = 0; m < rules.length(); m++)
+                  if (rules.optJSONObject(m).optString("dev").equals(rules.optJSONObject(k).optString("dev"))) same++;
+                most = Math.max(most, same);
+              }
+              float rowH = Math.max(72, most * 18 + 20) * dp;
               int high = (int) (Math.max(left.size(), right.size()) * rowH);
               android.view.View map = new android.view.View(this) {
                 final List<float[]> wires = new ArrayList<>();
@@ -387,10 +394,16 @@ jobs:
                   for (int k = 0; k < rules.length(); k++) {
                     JSONObject r = rules.optJSONObject(k);
                     int l = left.indexOf(r.optString("src")), d = keys.indexOf(r.optString("pkg") + "|" + r.optString("dev"));
-                    float shift = (k % 5 - 2) * 9 * dp;
-                    float x1 = getWidth() * 0.3f, y1 = l * rowH + rowH / 2 + shift, x2 = getWidth() * 0.7f, y2 = d * rowH + rowH / 2 + shift;
-                    float at = 0.25f + 0.25f * (k % 3);
-                    float lx = x1 + (x2 - x1) * at, ly = y1 + (y2 - y1) * at;
+                    int n1 = 0, i1 = 0, n2 = 0, i2 = 0;
+                      for (int m = 0; m < rules.length(); m++) {
+                        JSONObject o = rules.optJSONObject(m);
+                        if (o.optString("src").equals(r.optString("src"))) { if (m < k) i1++; n1++; }
+                        if (o.optString("dev").equals(r.optString("dev")) && o.optString("pkg").equals(r.optString("pkg"))) { if (m < k) i2++; n2++; }
+                      }
+                      float gap1 = Math.min(16 * dp, (rowH - 20 * dp) / n1), gap2 = 17 * dp;
+                    float x1 = getWidth() * 0.3f, y1 = l * rowH + rowH / 2 + (i1 - (n1 - 1) / 2f) * gap1, x2 = getWidth() * 0.7f, y2 = d * rowH + rowH / 2 + (i2 - (n2 - 1) / 2f) * gap2;
+                    
+                    float lx = x2 - 14 * dp, ly = y1 + (y2 - y1) * (lx - x1) / (x2 - x1);
                     pen.setStyle(android.graphics.Paint.Style.FILL);
                     pen.setColor(r.optInt("act") == 1 ? 0xFF2E7D32 : 0xFFC62828);
                     c.drawLine(x1, y1, x2, y2, pen);
@@ -402,8 +415,10 @@ jobs:
                       head.close();
                       c.drawPath(head, pen);
                     JSONArray and = r.optJSONArray("and");
-                    c.drawText(r.optString("op") + r.optString("val") + r.optString("unit")
-                        + (and != null && and.length() > 0 ? " +" + and.length() : ""), lx - 20 * dp, ly - 4 * dp, pen);
+                    pen.setTextAlign(android.graphics.Paint.Align.RIGHT);
+                      c.drawText(r.optString("op") + r.optString("val") + r.optString("unit")
+                        + (and != null && and.length() > 0 ? " +" + and.length() : ""), lx, ly - 3 * dp, pen);
+                      pen.setTextAlign(android.graphics.Paint.Align.LEFT);
                     wires.add(new float[] {x1, y1, x2, y2});
                   }
                 }
@@ -1011,12 +1026,99 @@ jobs:
                           if (id != run) return;
                           List<Text.Line> lines = new ArrayList<>();
                           for (Text.TextBlock b : t.getTextBlocks()) lines.addAll(b.getLines());
-                          next.accept(lines);
+                          faint(id, bmp, lines, next);
                         })
                         .addOnFailureListener(e -> { if (id == run) next.accept(null); });
                   }
                   public void onFailure(int code) { why = " (không chụp được, mã " + code + ")"; if (id == run) next.accept(null); }
                 });
+            }
+            // Lop 1: chu xam nhat thanh dam. Lop 2: dao mau xam (chu trang tren nen mau)
+            static final float[][] FILTERS = {
+                {4, 0, 0, 0, -765,  0, 4, 0, 0, -765,  0, 0, 4, 0, -765,  0, 0, 0, 1, 0},
+                {-.3f, -.59f, -.11f, 0, 255,  -.3f, -.59f, -.11f, 0, 255,  -.3f, -.59f, -.11f, 0, 255,  0, 0, 0, 1, 0}};
+            void faint(int id, Bitmap bmp, List<Text.Line> lines, Consumer<List<Text.Line>> next) {
+              layer(id, bmp, lines, 0, next);
+            }
+            void layer(int id, Bitmap bmp, List<Text.Line> lines, int pass, Consumer<List<Text.Line>> next) {
+              if (pass >= FILTERS.length) { next.accept(lines); return; }
+              Bitmap copy = Bitmap.createBitmap(bmp.getWidth(), bmp.getHeight(), Bitmap.Config.ARGB_8888);
+              Paint paint = new Paint();
+              paint.setColorFilter(new ColorMatrixColorFilter(FILTERS[pass]));
+              new Canvas(copy).drawBitmap(bmp, 0, 0, paint);
+              TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(copy, 0))
+                  .addOnSuccessListener(t -> {
+                    if (id != run) return;
+                    int had = lines.size();
+                    for (Text.TextBlock b : t.getTextBlocks())
+                      for (Text.Line l : b.getLines()) {
+                        Rect a = l.getBoundingBox();
+                        boolean dup = a == null;
+                        for (int i = 0; i < had && !dup; i++) {
+                          Rect c = lines.get(i).getBoundingBox();
+                          dup = c != null && Rect.intersects(a, c);
+                        }
+                        if (!dup) lines.add(l);
+                      }
+                    layer(id, bmp, lines, pass + 1, next);
+                  })
+                  .addOnFailureListener(e -> { if (id == run) layer(id, bmp, lines, pass + 1, next); });
+            }
+            // 2) Trang thai: uu tien chu; chu khong doc duoc thi so voi mau da hoc cua chinh nut do
+            int sense(List<Text.Line> lines, Rect r, String k) {
+              int text = state(lines, r);
+              if (r == null || lastShot == null) return text;
+              boolean icon = false;
+              for (Text.Line l : lines) {
+                Rect c = l.getBoundingBox();
+                String n = norm(l.getText()).trim();
+                icon |= c != null && (n.equals("on") || n.equals("off") || n.equals("0ff")) && c.centerY() > r.centerY()
+                    && c.centerY() - r.centerY() <= r.height() * 3 && Math.abs(c.centerX() - r.centerX()) <= r.height() * 2;
+              }
+              if (icon) prefs().edit().putBoolean("icon:" + k, true).apply();
+              String[] at = prefs().getString("tap:" + k, "0,0").split(",");
+              int x = r.centerX() + Integer.parseInt(at[0]);
+              int y = r.centerY() + Integer.parseInt(at[1])
+                  - (!prefs().contains("tap:" + k) && prefs().getBoolean("icon:" + k, false) ? r.height() * 2 : 0);
+              int color = average(x, y);
+              if (text >= 0) { prefs().edit().putInt("col" + text + ":" + k, color).apply(); return text; }
+              if (!prefs().contains("col0:" + k) || !prefs().contains("col1:" + k)) return -1;
+              double off = gap(color, prefs().getInt("col0:" + k, 0)), on = gap(color, prefs().getInt("col1:" + k, 0));
+              // Chi ket luan khi giong han mot ben va khac han ben kia
+              return on < 30 && off > 70 ? 1 : off < 30 && on > 70 ? 0 : -1;
+            }
+            int average(int x, int y) {
+              long red = 0, green = 0, blue = 0, n = 0;
+              for (int i = Math.max(0, x - 20); i < Math.min(lastShot.getWidth(), x + 20); i += 2)
+                for (int j = Math.max(0, y - 20); j < Math.min(lastShot.getHeight(), y + 20); j += 2) {
+                  int c = lastShot.getPixel(i, j);
+                  red += Color.red(c); green += Color.green(c); blue += Color.blue(c); n++;
+                }
+              return n == 0 ? 0 : Color.rgb((int) (red / n), (int) (green / n), (int) (blue / n));
+            }
+            static double gap(int a, int b) {
+              int r = Color.red(a) - Color.red(b), g = Color.green(a) - Color.green(b), c = Color.blue(a) - Color.blue(b);
+              return Math.sqrt(r * r + g * g + c * c);
+            }
+            // 3) Ten gan dung: sai toi da 1 ky tu, cac chu so phai trung, va chi co 1 ung vien
+            static Rect near(List<Text.Line> lines, String want) {
+              if (want.length() < 6) return null;
+              Rect found = null;
+              int count = 0;
+              for (Text.Line l : lines) {
+                String n = norm(l.getText()).trim();
+                if (!n.replaceAll("\\D", "").equals(want.replaceAll("\\D", "")) || !oneOff(n, want)) continue;
+                found = l.getBoundingBox();
+                count++;
+              }
+              return count == 1 ? found : null;
+            }
+            static boolean oneOff(String a, String b) {
+              if (Math.abs(a.length() - b.length()) > 1) return false;
+              int i = 0;
+              while (i < a.length() && i < b.length() && a.charAt(i) == b.charAt(i)) i++;
+              int x = a.length() >= b.length() ? i + 1 : i, y = b.length() >= a.length() ? i + 1 : i;
+              return a.substring(Math.min(x, a.length())).equals(b.substring(Math.min(y, b.length())));
             }
             void swipeUp() {
               android.util.DisplayMetrics m = getResources().getDisplayMetrics();
@@ -1375,7 +1477,7 @@ jobs:
                 String text = l.getText();
                 all.append(text).append("; ");
                 String n = norm(text);
-                if (n.contains("dang bat") || n.contains("dang tat")) { device = true; val = n.contains("dang bat") ? "Đang bật" : "Đang tắt"; continue; }
+                if (word(n) >= 0) { device = true; val = word(n) == 1 ? "Đang bật" : "Đang tắt"; continue; }
                 Matcher m = NUM.matcher(text);
                 if (m.find() && Math.hypot(a.centerX() - x, a.centerY() - y) < bestUnit) { bestUnit = Math.hypot(a.centerX() - x, a.centerY() - y); unit = m.group(2); if (!device) val = m.group(1) + unit; }
                 String label = NUM.matcher(text).replaceAll("").replaceAll("[:=]", "").trim();
@@ -1458,20 +1560,27 @@ jobs:
               if (lines == null) return null;
               String want = norm(dev).replaceAll("dang bat|dang tat|mat ket noi", "").trim();
               if (want.isEmpty()) return null;
-              for (Text.Line l : lines) if (norm(l.getText()).trim().equals(want)) return l.getBoundingBox();
+              for (Text.Line l : lines) if (norm(l.getText()).replace(" ", "").equals(want.replace(" ", ""))) return l.getBoundingBox();
               for (Text.Line l : lines) if (want.length() >= 4 && norm(l.getText()).contains(want)) return l.getBoundingBox();
-              return null;
+              return near(lines, want);
             }
-            // 1 = dang bat, 0 = dang tat, -1 = khong ro
+            // Chu trang thai: 1 = bat, 0 = tat, -1 = khong phai trang thai
+              static int word(String n) {
+                String t = n.trim();
+                if (t.contains("dang bat") || t.equals("on") || t.equals("0n")) return 1;
+                if (t.contains("dang tat") || t.equals("off") || t.equals("0ff") || t.equals("of")) return 0;
+                return -1;
+              }
+              // 1 = dang bat, 0 = dang tat, -1 = khong ro
             static int state(List<Text.Line> lines, Rect name) {
               if (name == null) return -1;
               for (Text.Line l : lines) {
                 Rect c = l.getBoundingBox();
                 if (c == null || c.centerY() <= name.centerY() || c.centerY() - name.centerY() > name.height() * 3
-                    || Math.abs(c.left - name.left) > name.height() * 2) continue;
+                    || (Math.abs(c.left - name.left) > name.height() * 2 && Math.abs(c.centerX() - name.centerX()) > name.height() * 2)) continue;
                 String n = norm(l.getText());
-                if (n.contains("dang bat")) return 1;
-                if (n.contains("dang tat")) return 0;
+                if (word(n) >= 0) return word(n);
+                
               }
               return -1;
             }
@@ -1596,7 +1705,7 @@ jobs:
               String pkg = k.substring(0, k.indexOf('|')), dev = k.substring(k.indexOf('|') + 1);
               seek(id, pkg, page, lines -> {
                 Rect r = device(lines, dev);
-                int now = state(lines, r);
+                int now = sense(lines, r, k);
                 log.append('\n').append(dev).append(": ");
                 if (r != null) failSw = 0;
                 else if (++failSw == 2) ask = pkg;
@@ -1614,22 +1723,30 @@ jobs:
                   next.run();
                   return;
                 }
+                boolean small = false;
+                for (Text.Line l : lines) {
+                  Rect c = l.getBoundingBox();
+                  String n = norm(l.getText()).trim();
+                  small |= c != null && (n.equals("on") || n.equals("off") || n.equals("0ff")) && c.centerY() > r.centerY()
+                      && c.centerY() - r.centerY() <= r.height() * 3 && Math.abs(c.centerX() - r.centerX()) <= r.height() * 2;
+                }
+                final boolean icon = small;
                 prefs().edit().remove("seen:" + k).apply();
                 if (w == 1) prefs().edit().putBoolean("mine:" + k, true).putLong("since:" + k, System.currentTimeMillis()).apply();
                 Path p = new Path();
                 String[] at = prefs().getString("tap:" + k, "0,0").split(",");
-              p.moveTo(r.centerX() + Integer.parseInt(at[0]), r.centerY() + Integer.parseInt(at[1]));
+              p.moveTo(r.centerX() + Integer.parseInt(at[0]), r.centerY() + Integer.parseInt(at[1]) - (icon && !prefs().contains("tap:" + k) ? r.height() * 2 : 0));
                 gesture(p, 80);
             stay(id, pkg, after -> {
               Rect name = device(after, dev);
-              int result = state(after, name);
+              int result = sense(after, name, k);
               Rect label = null;
-              if (result == now && after != null && name != null && !prefs().contains("tap:" + k))
+              if (result == now && after != null && name != null && !prefs().contains("tap:" + k) && !icon)
                 for (Text.Line l : after) {
                   Rect c = l.getBoundingBox();
                   String n = norm(l.getText());
                   if (c != null && c.centerY() > name.centerY() && c.centerY() - name.centerY() <= name.height() * 3
-                      && Math.abs(c.left - name.left) <= name.height() * 2 && (n.contains("dang bat") || n.contains("dang tat"))) label = c;
+                      && (Math.abs(c.left - name.left) <= name.height() * 2 || Math.abs(c.centerX() - name.centerX()) <= name.height() * 2) && word(n) >= 0) label = c;
                 }
               if (label == null || !showing(pkg)) { confirm(k, w, result == w, log); later(id, w == 1 ? delay * 1000 : 0, next); return; }
               // Trang thai chac chan chua doi: bam them mot lan vao chu trang thai cua chinh the do
@@ -1637,7 +1754,7 @@ jobs:
               q.moveTo(label.centerX(), label.centerY());
               gesture(q, 80);
               stay(id, pkg, again2 -> {
-                confirm(k, w, state(again2, device(again2, dev)) == w, log);
+                confirm(k, w, sense(again2, device(again2, dev), k) == w, log);
                 later(id, w == 1 ? delay * 1000 : 0, next);
               });
             });
@@ -1682,4 +1799,3 @@ jobs:
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with: {name: bot-bom-apk, path: app/build/outputs/apk/debug/app-debug.apk}
-
