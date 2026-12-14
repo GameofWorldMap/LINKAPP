@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 33; versionName '3.3' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 34; versionName '3.4' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -260,15 +260,15 @@ jobs:
               // To mau nut theo trang thai thuc te, nhap nhay khi dang chay
               boolean active = g.optBoolean("active", true);
               boolean live = active && Reader.self != null && prefs().getBoolean("auto", false);
+              boolean pumping = false;
+              JSONArray used = g.optJSONArray("rules");
+              for (int k = 0; k < used.length(); k++)
+                pumping |= prefs().getInt("seen:" + used.optJSONObject(k).optString("pkg") + "|" + used.optJSONObject(k).optString("dev"), -1) == 1;
               if (live) {
-                paint(runBtn, "● ĐANG CHẠY", 0xFF2E7D32);
-                android.view.animation.AlphaAnimation blink = new android.view.animation.AlphaAnimation(1f, 0.5f);
-                blink.setDuration(800);
-                blink.setRepeatMode(android.view.animation.Animation.REVERSE);
-                blink.setRepeatCount(android.view.animation.Animation.INFINITE);
-                runBtn.startAnimation(blink);
+                paint(runBtn, pumping ? "▶ ĐANG BẬT THIẾT BỊ" : "▶ ĐANG CHẠY", 0xFF2E7D32);
+                if (pumping) blink(runBtn);
               } else if (active) paint(runBtn, "▶ Chưa chạy - bấm lại", 0xFFEF6C00);
-              else paint(stopBtn, "■ ĐÃ DỪNG", 0xFFC62828);
+              else { paint(stopBtn, "■ ĐÃ DỪNG", 0xFFC62828); blink(stopBtn); }
             }
             // Bang the: gia tri moi nhat va lien ket den thao tac
             void board(LinearLayout box, JSONObject g) {
@@ -305,6 +305,11 @@ jobs:
                   int seen = prefs().getInt("seen:" + to + "|" + name, -1);
                   line(tb, name, seen == 1 ? "Đang bật" : seen == 0 ? "Đang tắt" : c.optString("val", "—"),
                       t.optJSONObject(j).optString("app"));
+                  if (seen == 1) {
+                    android.view.View row = tb.getChildAt(tb.getChildCount() - 1);
+                    row.setBackgroundColor(0xFFA5D6A7);
+                    blink(row);
+                  }
                 }
               }
             }
@@ -534,6 +539,13 @@ jobs:
               if (!g.toString().equals(before)) prefs().edit().putString("groups", groups.toString()).apply();
               if (!fixed.isEmpty()) toast("Đã tự chỉnh: " + String.join("; ", fixed));
               return warn.isEmpty() ? "" : "⚠ " + String.join("\n⚠ ", warn);
+            }
+            void blink(android.view.View x) {
+              android.view.animation.AlphaAnimation a = new android.view.animation.AlphaAnimation(1f, 0.4f);
+              a.setDuration(700);
+              a.setRepeatMode(android.view.animation.Animation.REVERSE);
+              a.setRepeatCount(android.view.animation.Animation.INFINITE);
+              x.startAnimation(a);
             }
             void paint(Button x, String label, int color) {
               x.setText(label);
@@ -1395,6 +1407,7 @@ jobs:
               if (lines == null) return null;
               String want = norm(dev).trim();
               for (Text.Line l : lines) if (norm(l.getText()).trim().equals(want)) return l.getBoundingBox();
+              for (Text.Line l : lines) if (want.length() >= 4 && norm(l.getText()).contains(want)) return l.getBoundingBox();
               return null;
             }
             // 1 = dang bat, 0 = dang tat, -1 = khong ro
@@ -1535,7 +1548,7 @@ jobs:
                 log.append('\n').append(dev).append(": ");
                 if (r != null) failSw = 0;
                 else if (++failSw == 2) ask = pkg;
-                if (now < 0 || !showing(pkg)) { log.append("không thấy, KIỂM TRA!"); next.run(); return; }
+                if (now < 0 || !showing(pkg)) { log.append(r == null ? "không thấy TÊN trên màn hình, KIỂM TRA!" : "thấy tên nhưng không thấy chữ Đang bật/tắt, KIỂM TRA!"); next.run(); return; }
                 if (now == w) {
                   if (w == 0) off(k);
                   seen(k, w);
@@ -1548,14 +1561,33 @@ jobs:
                 Path p = new Path();
                 p.moveTo(r.centerX(), r.centerY());
                 gesture(p, 80);
-                seek(id, pkg, page, after -> {
-                  boolean ok = state(after, device(after, dev)) == w;
-                  if (ok && w == 0) off(k);
-                  if (ok) seen(k, w);
-                  log.append(ok ? (w == 1 ? "đã BẬT" : "đã TẮT") : "bấm rồi nhưng chưa chắc, KIỂM TRA!");
-                  later(id, w == 1 ? delay * 1000 : 0, next);
-                });
+            seek(id, pkg, page, after -> {
+              Rect name = device(after, dev);
+              int result = state(after, name);
+              Rect label = null;
+              if (result == now && after != null && name != null)
+                for (Text.Line l : after) {
+                  Rect c = l.getBoundingBox();
+                  String n = norm(l.getText());
+                  if (c != null && c.centerY() > name.centerY() && c.centerY() - name.centerY() <= name.height() * 3
+                      && Math.abs(c.left - name.left) <= name.height() * 2 && (n.contains("dang bat") || n.contains("dang tat"))) label = c;
+                }
+              if (label == null || !showing(pkg)) { confirm(k, w, result == w, log); later(id, w == 1 ? delay * 1000 : 0, next); return; }
+              // Trang thai chac chan chua doi: bam them mot lan vao chu trang thai cua chinh the do
+              Path q = new Path();
+              q.moveTo(label.centerX(), label.centerY());
+              gesture(q, 80);
+              seek(id, pkg, page, again2 -> {
+                confirm(k, w, state(again2, device(again2, dev)) == w, log);
+                later(id, w == 1 ? delay * 1000 : 0, next);
               });
+            });
+              });
+            }
+            void confirm(String k, int w, boolean ok, StringBuilder log) {
+              if (ok && w == 0) off(k);
+              if (ok) seen(k, w);
+              log.append(ok ? (w == 1 ? "đã BẬT" : "đã TẮT") : "đã bấm nhưng trạng thái KHÔNG đổi, KIỂM TRA!");
             }
             void seen(String k, int w) { prefs().edit().putInt("seen:" + k, w).putLong("seenAt:" + k, System.currentTimeMillis()).apply(); }
             void off(String k) {
