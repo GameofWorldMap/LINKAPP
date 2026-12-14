@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 40; versionName '4.0' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 43; versionName '4.3' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -376,20 +376,29 @@ jobs:
               android.view.View map = new android.view.View(this) {
                 final List<float[]> wires = new ArrayList<>();
                 protected void onMeasure(int w, int h) { setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), high); }
-                void node(android.graphics.Canvas c, android.graphics.Paint pen, String name, float x, int i) {
+                void node(android.graphics.Canvas c, android.graphics.Paint pen, String name, float x, int i, int fill) {
+                        if (fill != 0) {
+                          pen.setStyle(android.graphics.Paint.Style.FILL);
+                          pen.setColor(fill);
+                          c.drawRoundRect(x, i * rowH + 6 * dp, x + getWidth() * 0.3f, (i + 1) * rowH - 6 * dp, 8 * dp, 8 * dp, pen);
+                        }
                   pen.setStyle(android.graphics.Paint.Style.STROKE);
                   pen.setColor(0xFF888888);
                   c.drawRoundRect(x, i * rowH + 6 * dp, x + getWidth() * 0.3f, (i + 1) * rowH - 6 * dp, 8 * dp, 8 * dp, pen);
                   pen.setStyle(android.graphics.Paint.Style.FILL);
-                  String text = name.length() > 16 ? name.substring(0, 15) + "…" : name;
+                  pen.setColor(fill != 0 ? 0xFF212121 : 0xFF888888);
+                        String text = name.length() > 16 ? name.substring(0, 15) + "…" : name;
                   c.drawText(text, x + 5 * dp, i * rowH + rowH / 2 + 4 * dp, pen);
                 }
                 protected void onDraw(android.graphics.Canvas c) {
                   android.graphics.Paint pen = new android.graphics.Paint(1);
                   pen.setStrokeWidth(2.5f * dp);
                   pen.setTextSize(12 * dp);
-                  for (int i = 0; i < left.size(); i++) node(c, pen, left.get(i), dp, i);
-                  for (int i = 0; i < right.size(); i++) node(c, pen, right.get(i), getWidth() * 0.7f - dp, i);
+                  for (int i = 0; i < left.size(); i++) node(c, pen, left.get(i), dp, i, 0);
+                  boolean running = g.optBoolean("active", true) && prefs().getBoolean("auto", false) && Reader.self != null;
+                        for (int i = 0; i < right.size(); i++)
+                          node(c, pen, right.get(i), getWidth() * 0.7f - dp, i,
+                              running && prefs().getBoolean("met:" + keys.get(i), false) ? 0xFF81C784 : 0xFFE0E0E0);
                   wires.clear();
                   for (int k = 0; k < rules.length(); k++) {
                     JSONObject r = rules.optJSONObject(k);
@@ -1447,7 +1456,7 @@ jobs:
               }
               Map<String, String> out = new LinkedHashMap<>();
               for (Matcher m : found.values())
-                if (m.find() && !out.containsKey(m.group(2))) out.put(m.group(2), m.group(1) + m.group(2));
+                if (m.find() && !out.containsKey(m.group(2))) out.put(m.group(2), (m.group(2).equals("%") ? m.group(1).replace("-", "") : m.group(1)) + m.group(2));
               return out;
             }
             void nextUnit(List<Text.Line> lines, org.json.JSONObject o) {
@@ -1479,7 +1488,7 @@ jobs:
                 String n = norm(text);
                 if (word(n) >= 0) { device = true; val = word(n) == 1 ? "Đang bật" : "Đang tắt"; continue; }
                 Matcher m = NUM.matcher(text);
-                if (m.find() && Math.hypot(a.centerX() - x, a.centerY() - y) < bestUnit) { bestUnit = Math.hypot(a.centerX() - x, a.centerY() - y); unit = m.group(2); if (!device) val = m.group(1) + unit; }
+                if (m.find() && Math.hypot(a.centerX() - x, a.centerY() - y) < bestUnit) { bestUnit = Math.hypot(a.centerX() - x, a.centerY() - y); unit = m.group(2); if (!device) val = (unit.equals("%") ? m.group(1).replace("-", "") : m.group(1)) + unit; }
                 String label = NUM.matcher(text).replaceAll("").replaceAll("[:=]", "").trim();
                 double d = Math.hypot(a.centerX() - x, a.centerY() - y);
                 if (label.matches(".*\\p{L}{2,}.*") && d < best) { best = d; name = label; }
@@ -1494,7 +1503,7 @@ jobs:
                       Matcher m = NUM.matcher(l.getText());
                       if (a == null || !wide.contains(a.centerX(), a.centerY()) || !m.find()) continue;
                       double d = Math.hypot(a.centerX() - x, a.centerY() - y);
-                      if (d < near) { near = d; unit = m.group(2); val = m.group(1) + unit; }
+                      if (d < near) { near = d; unit = m.group(2); val = (unit.equals("%") ? m.group(1).replace("-", "") : m.group(1)) + unit; }
                     }
                   }
                 if (!device && norm(name).contains("dung luong") && units(lines, box).containsKey("%")) {
@@ -1536,6 +1545,8 @@ jobs:
                 while (a != null && m.find()) {
                   double v = Double.parseDouble(m.group(1).replace(',', '.'));
                   String u = unit.isEmpty() ? "" : m.group(2);
+                  // % khong the am: dau "-" la gach ngang tren man hinh; tren 100% la doc sai
+                  if (u.equals("%")) { v = Math.abs(v); if (v > 100) continue; }
                   if (u.equalsIgnoreCase("W") && unit.equalsIgnoreCase("kW")) v /= 1000;
                   else if (u.equalsIgnoreCase("kW") && unit.equalsIgnoreCase("W")) v *= 1000;
                   else if (!u.equalsIgnoreCase(unit)) continue;
@@ -1593,7 +1604,17 @@ jobs:
             }
             // want[0]: 1 bat, 0 tat, -1 khong y kien
             void read(int id, org.json.JSONArray g, int i, Map<String, int[]> want, StringBuilder log, long wait) {
-              if (i == g.length()) { act(id, new ArrayList<>(want.entrySet()), 0, log, wait); return; }
+              if (i == g.length()) {
+                  // Gom cac the cung app dung canh nhau (va theo trang) de chi mo app 1 lan
+                  List<Map.Entry<String, int[]>> order = new ArrayList<>(want.entrySet());
+                  order.sort((a, b) -> {
+                    int c = a.getKey().substring(0, a.getKey().indexOf('|')).compareTo(b.getKey().substring(0, b.getKey().indexOf('|')));
+                    return c != 0 ? c : Integer.compare(a.getValue()[2], b.getValue()[2]);
+                  });
+                  openPkg = null;
+                  act(id, order, 0, log, wait);
+                  return;
+                }
               org.json.JSONObject o = g.optJSONObject(i);
               org.json.JSONArray t = o.optJSONArray("targets");
               String pkg = o.optString("pkg");
@@ -1674,6 +1695,7 @@ jobs:
                   w == 1 ? "đủ điều kiện BẬT" : bad ? "không bật vì có thẻ không đọc được"
                   : off ? "không bật vì liên kết TẮT đang đạt" : session && w == 0 ? "đang nghỉ giữa lần chạy"
                   : !hasOn ? "không có liên kết BẬT" : "chưa đạt điều kiện BẬT");
+              prefs().edit().putBoolean("met:" + k, w == 1).apply();
               int[] old = want.get(k);
                     int delay = o.optInt("delay", 10);
                     if (old == null || w == 2 || (w == 0 && old[0] != 2) || (w == 1 && old[0] == -1)) want.put(k, new int[] {w, delay, dv.getValue().get(0).optInt("dpage")});
@@ -1693,7 +1715,25 @@ jobs:
               });
               });
             }
-            void act(int id, List<Map.Entry<String, int[]>> list, int i, StringBuilder log, long wait) {
+            String openPkg;
+              int openPage;
+              // App dich dang mo san thi thao tac tiep, khong mo lai; chi mo khi can
+              void reuse(int id, String pkg, String dev, int page, Consumer<List<Text.Line>> next) {
+                Runnable fresh = () -> {
+                  openPkg = pkg;
+                  openPage = page;
+                  seek(id, pkg, page, next);
+                };
+                if (!pkg.equals(openPkg) || page < openPage || !showing(pkg)) { fresh.run(); return; }
+                int more = page - openPage;
+                openPage = page;
+                down(id, more, () -> ocr(id, lines -> {
+                  // Khong con thay the (app da chuyen man hinh): mo lai 1 lan
+                  if (device(lines, dev) == null) fresh.run();
+                  else next.accept(lines);
+                }));
+              }
+              void act(int id, List<Map.Entry<String, int[]>> list, int i, StringBuilder log, long wait) {
               if (i == list.size()) { finish(id, log.toString(), wait); return; }
               String k = list.get(i).getKey();
               int raw = list.get(i).getValue()[0], w = raw == 2 ? 0 : raw, delay = list.get(i).getValue()[1];
@@ -1703,7 +1743,7 @@ jobs:
               if (raw != 1 && raw != 2 && !(raw == 0 && mine)) { next.run(); return; }
               if (w == 0 && prefs().getInt("seen:" + k, -1) == w && System.currentTimeMillis() - prefs().getLong("seenAt:" + k, 0) < 30 * 60000) { next.run(); return; }
               String pkg = k.substring(0, k.indexOf('|')), dev = k.substring(k.indexOf('|') + 1);
-              seek(id, pkg, page, lines -> {
+              reuse(id, pkg, dev, page, lines -> {
                 Rect r = device(lines, dev);
                 int now = sense(lines, r, k);
                 log.append('\n').append(dev).append(": ");
