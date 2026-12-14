@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 34; versionName '3.4' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 37; versionName '3.7' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -218,7 +218,16 @@ jobs:
                   final int n = j;
                   String pkg = t.optJSONObject(j).optString("pkg"), app = t.optJSONObject(j).optString("app");
                   button(box, "Thẻ đích: " + app + " (" + cards(pkg).length() + ")", () -> setup(pkg));
-                  button(box, "Xóa app đích " + app, () -> {
+                  JSONArray devs = cards(pkg);
+                for (int k = 0; k < devs.length(); k++) {
+                  String dn = devs.optJSONObject(k).optString("name");
+                  int dp = devs.optJSONObject(k).optInt("page");
+                  button(box, "👆 Chỉ nút bật/tắt: " + dn + (prefs().contains("tap:" + pkg + "|" + dn) ? " ✓" : ""), () -> {
+                    if (Reader.self == null) toast("Bật quyền Trợ năng trước");
+                    else Reader.self.pickTap(pkg, dn, dp);
+                  });
+                }
+                button(box, "Xóa app đích " + app, () -> {
                     keep(); t.remove(n);
                     JSONArray rs = g.optJSONArray("rules");
                     for (int k = rs.length() - 1; k >= 0; k--) if (rs.optJSONObject(k).optString("pkg").equals(pkg)) rs.remove(k);
@@ -1159,6 +1168,48 @@ jobs:
                     choose(pkg, page, picked, lines, bmp);
                   });
             }
+            // Nguoi dung cham vao nut nguon tren anh da chup; luu vi tri tuong doi so voi ten thiet bi
+            void pickTap(String pkg, String dev, int page) {
+              Bitmap bmp = android.graphics.BitmapFactory.decodeFile(shotFile(pkg, page).getPath());
+              if (bmp == null) {
+                android.widget.Toast.makeText(this, "Hãy lấy thẻ app đích lại một lần", 1).show();
+                return;
+              }
+              TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bmp, 0))
+                  .addOnSuccessListener(t -> {
+                    List<Text.Line> lines = new ArrayList<>();
+                    for (Text.TextBlock b : t.getTextBlocks()) lines.addAll(b.getLines());
+                    Rect name = device(lines, dev);
+                    if (name == null) {
+                      android.widget.Toast.makeText(this, "Không thấy tên " + dev + " trên ảnh", 1).show();
+                      return;
+                    }
+                    android.widget.ImageView image = new android.widget.ImageView(this);
+                    image.setScaleType(android.widget.ImageView.ScaleType.MATRIX);
+                    image.setImageBitmap(bmp);
+                    image.setOnTouchListener((view, e) -> {
+                      if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
+                        prefs().edit().putString("tap:" + pkg + "|" + dev,
+                            ((int) e.getX() - name.centerX()) + "," + ((int) e.getY() - name.centerY()))
+                            .remove("seen:" + pkg + "|" + dev).apply();
+                        endRecord();
+                        android.widget.Toast.makeText(this, "Đã lưu vị trí nút của " + dev, 1).show();
+                        startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                      }
+                      return true;
+                    });
+                    android.view.WindowManager wm = (android.view.WindowManager) getSystemService(WINDOW_SERVICE);
+                    endRecord();
+                    shotView = image;
+                    android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(-1, -1,
+                        android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.OPAQUE);
+                    wm.addView(image, lp);
+                    android.widget.Toast.makeText(this, "Chạm đúng NÚT BẬT/TẮT của " + dev, 1).show();
+                  });
+            }
             void snap(String pkg, int page, List<org.json.JSONObject> picked) {
               if (page == 0) for (int i = 0; i < 20; i++) shotFile(pkg, i).delete();
               again = false;
@@ -1405,7 +1456,8 @@ jobs:
             }
             Rect device(List<Text.Line> lines, String dev) {
               if (lines == null) return null;
-              String want = norm(dev).trim();
+              String want = norm(dev).replaceAll("dang bat|dang tat|mat ket noi", "").trim();
+              if (want.isEmpty()) return null;
               for (Text.Line l : lines) if (norm(l.getText()).trim().equals(want)) return l.getBoundingBox();
               for (Text.Line l : lines) if (want.length() >= 4 && norm(l.getText()).contains(want)) return l.getBoundingBox();
               return null;
@@ -1548,7 +1600,13 @@ jobs:
                 log.append('\n').append(dev).append(": ");
                 if (r != null) failSw = 0;
                 else if (++failSw == 2) ask = pkg;
-                if (now < 0 || !showing(pkg)) { log.append(r == null ? "không thấy TÊN trên màn hình, KIỂM TRA!" : "thấy tên nhưng không thấy chữ Đang bật/tắt, KIỂM TRA!"); next.run(); return; }
+                if (now < 0 || !showing(pkg)) { boolean offline = false;
+              if (r != null) for (Text.Line l : lines) {
+                Rect c = l.getBoundingBox();
+                offline |= c != null && c.centerY() > r.centerY() && c.centerY() - r.centerY() <= r.height() * 3
+                    && Math.abs(c.left - r.left) <= r.height() * 2 && norm(l.getText()).contains("mat ket noi");
+              }
+              log.append(offline ? "thiết bị MẤT KẾT NỐI, kiểm tra điện và Wi-Fi" : r == null ? "không thấy TÊN trên màn hình, KIỂM TRA!" : "thấy tên nhưng không thấy chữ Đang bật/tắt, KIỂM TRA!"); next.run(); return; }
                 if (now == w) {
                   if (w == 0) off(k);
                   seen(k, w);
@@ -1559,13 +1617,14 @@ jobs:
                 prefs().edit().remove("seen:" + k).apply();
                 if (w == 1) prefs().edit().putBoolean("mine:" + k, true).putLong("since:" + k, System.currentTimeMillis()).apply();
                 Path p = new Path();
-                p.moveTo(r.centerX(), r.centerY());
+                String[] at = prefs().getString("tap:" + k, "0,0").split(",");
+              p.moveTo(r.centerX() + Integer.parseInt(at[0]), r.centerY() + Integer.parseInt(at[1]));
                 gesture(p, 80);
-            seek(id, pkg, page, after -> {
+            stay(id, pkg, after -> {
               Rect name = device(after, dev);
               int result = state(after, name);
               Rect label = null;
-              if (result == now && after != null && name != null)
+              if (result == now && after != null && name != null && !prefs().contains("tap:" + k))
                 for (Text.Line l : after) {
                   Rect c = l.getBoundingBox();
                   String n = norm(l.getText());
@@ -1575,45 +1634,4 @@ jobs:
               if (label == null || !showing(pkg)) { confirm(k, w, result == w, log); later(id, w == 1 ? delay * 1000 : 0, next); return; }
               // Trang thai chac chan chua doi: bam them mot lan vao chu trang thai cua chinh the do
               Path q = new Path();
-              q.moveTo(label.centerX(), label.centerY());
-              gesture(q, 80);
-              seek(id, pkg, page, again2 -> {
-                confirm(k, w, state(again2, device(again2, dev)) == w, log);
-                later(id, w == 1 ? delay * 1000 : 0, next);
-              });
-            });
-              });
-            }
-            void confirm(String k, int w, boolean ok, StringBuilder log) {
-              if (ok && w == 0) off(k);
-              if (ok) seen(k, w);
-              log.append(ok ? (w == 1 ? "đã BẬT" : "đã TẮT") : "đã bấm nhưng trạng thái KHÔNG đổi, KIỂM TRA!");
-            }
-            void seen(String k, int w) { prefs().edit().putInt("seen:" + k, w).putLong("seenAt:" + k, System.currentTimeMillis()).apply(); }
-            void off(String k) {
-              if (!prefs().getBoolean("mine:" + k, false)) return;
-              long now = System.currentTimeMillis();
-              prefs().edit().putBoolean("mine:" + k, false).apply();
-            }
-            void finish(int id, String s, long wait) {
-              String at = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
-              prefs().edit().putString("result", at + s).apply();
-              if (ask != null) {
-                startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("fail", ask));
-              } else {
-                Intent old = wasOff || front == null ? null : getPackageManager().getLaunchIntentForPackage(front);
-                if (old != null) startActivity(old.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                else performGlobalAction(GLOBAL_ACTION_HOME);
-              }
-              ask = null;
-              later(id, 1500, () -> {
-                if (screen != null && screen.isHeld()) screen.release();
-                if (wasOff) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
-              });
-              later(id, waitMs(), () -> wake(id));
-            }
-          }
-          EOF
-      - run: gradle assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with: {name: bot-bom-apk, path: app/build/outputs/apk/debug/app-debug.apk}
+              q.mov
