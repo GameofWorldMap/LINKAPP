@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 50; versionName '5.0' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 51; versionName '5.1' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -579,6 +579,7 @@ jobs:
                   put(e, "src", c.optString("name")); put(e, "unit", unit);
                   put(e, "page", c.optInt("page")); put(e, "val", v);
                   if (c.has("tpl")) put(e, "tpl", c.optString("tpl"));
+                  if (c.has("spec")) put(e, "spec", c.optString("spec")); else e.remove("spec");
                 }
               }
               // Bo lien ket trung lap (giu cai moi nhat), bao nguong BAT/TAT chong nhau
@@ -727,48 +728,92 @@ jobs:
             }
             // Hop chon va sua the. from = "found:" (vua trich) hoac "cards:" (da luu)
             void edit(String pkg, String from) {
-              JSONArray list = array(from + pkg);
-              if (from.equals("found:") && !prefs().getBoolean("replace:" + pkg, false)) {
-                JSONArray old = cards(pkg);
-                for (int i = 0; i < old.length(); i++) {
+              JSONArray raw = array(from + pkg);
+              List<JSONObject> list = Reader.grouped(raw);
+              if (from.equals("found:") && !prefs().getBoolean("replace:" + pkg, false))
+                for (JSONObject old : Reader.grouped(cards(pkg))) {
                   boolean seen = false;
-                  for (int j = 0; j < list.length(); j++)
-                    if (list.optJSONObject(j).optString("name").equalsIgnoreCase(old.optJSONObject(i).optString("name"))) seen = true;
-                  if (!seen) list.put(old.optJSONObject(i));
+                  for (JSONObject c : list) seen |= c.optString("name").equalsIgnoreCase(old.optString("name"));
+                  if (!seen) list.add(old);
                 }
-              }
               LinearLayout v = column();
-              List<CheckBox> on = new ArrayList<>();
-              List<EditText> names = new ArrayList<>(), units = new ArrayList<>();
-              int found = list.length();
-              for (int i = 0; i < found + 2; i++) {
-                JSONObject c = i < found ? list.optJSONObject(i) : new JSONObject();
-                
-                CheckBox box = new CheckBox(this);
-                box.setText((i >= found ? "Thêm tay " : "#" + (i + 1) + " ") + c.optString("now"));
-                box.setChecked(i < found);
-                v.addView(box); on.add(box);
-                names.add(input(v, "Tên đúng như trên màn hình", c.optString("name")));
-                EditText u = input(v, "Đơn vị số liệu: %, kW, W, V (thiết bị: bỏ trống)", c.optString("unit"));
-                
-                units.add(u);
-              }
-              dialog("Chọn thẻ", v, () -> {
-                JSONArray out = new JSONArray();
-                for (int i = 0; i < on.size(); i++) {
-                  String name = names.get(i).getText().toString().trim();
-                  if (!on.get(i).isChecked() || name.isEmpty()) continue;
-                  JSONObject c = new JSONObject();
-                  put(c, "name", name); put(c, "unit", units.get(i).getText().toString().trim());
-                    put(c, "page", i < found ? list.optJSONObject(i).optInt("page") : 0);
-                    if (i < found) put(c, "box", list.optJSONObject(i).optString("box"));
-                    if (i < found) put(c, "val", list.optJSONObject(i).optString("val"));
-                    if (i < found && list.optJSONObject(i).has("tpl")) put(c, "tpl", list.optJSONObject(i).optString("tpl"));
-                  out.put(c);
+              List<Runnable> save = new ArrayList<>();
+              JSONArray out = new JSONArray();
+              Set<String> used = new HashSet<>();
+              int found = list.size();
+              for (int i = 0; i < found + 1; i++) {
+                JSONObject c = i < found ? list.get(i) : new JSONObject();
+                text(v, i < found ? "\nTHẺ #" + (i + 1) : "\nThêm thẻ bằng tay");
+                EditText name = input(v, "Tên thẻ", c.optString("name"));
+                JSONArray items = c.optJSONArray("items"), sel = c.optJSONArray("sel");
+                String chosen = sel == null ? "[]" : sel.toString();
+                List<CheckBox> checks = new ArrayList<>();
+                List<JSONObject> data = new ArrayList<>();
+                LinearLayout boxes = column();
+                for (int k = 0; items != null && k < items.length(); k++) {
+                  JSONObject it = items.optJSONObject(k);
+                  CheckBox cb = new CheckBox(this);
+                  cb.setText(it.optString("label") + ": " + it.optString("val"));
+                  cb.setChecked(chosen.contains(JSONObject.quote(it.optString("ik"))));
+                  boxes.addView(cb); checks.add(cb); data.add(it);
                 }
+                JSONArray icons = c.optJSONArray("icons");
+                for (int k = 0; icons != null && k < icons.length(); k++) iconBox(boxes, checks, data, icons.optJSONObject(k));
+                android.graphics.Bitmap shot = android.graphics.BitmapFactory.decodeFile(new java.io.File(getFilesDir(), "shot_" + pkg + "_" + c.optInt("page") + ".png").getPath());
+                android.graphics.Rect box = android.graphics.Rect.unflattenFromString(c.optString("box"));
+                if (shot != null && box != null && box.intersect(0, 0, shot.getWidth(), shot.getHeight())) {
+                  text(v, "Muốn lấy icon: kéo khung quanh icon trên ảnh thẻ");
+                  ImageView pic = new ImageView(this);
+                  pic.setImageBitmap(android.graphics.Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height()));
+                  pic.setAdjustViewBounds(true);
+                  pic.setScaleType(ImageView.ScaleType.FIT_XY);
+                  float[] at = new float[2];
+                  pic.setOnTouchListener((view, e) -> {
+                    view.getParent().requestDisallowInterceptTouchEvent(true);
+                    if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) { at[0] = e.getX(); at[1] = e.getY(); }
+                    else if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
+                      float f = box.width() / (float) view.getWidth();
+                      android.graphics.Rect r = new android.graphics.Rect((int) (Math.min(at[0], e.getX()) * f), (int) (Math.min(at[1], e.getY()) * f),
+                          (int) (Math.max(at[0], e.getX()) * f), (int) (Math.max(at[1], e.getY()) * f));
+                      r.offset(box.left, box.top);
+                      if (r.intersect(box) && r.width() >= 16 && r.height() >= 16) {
+                        JSONObject icon = new JSONObject();
+                        put(icon, "tpl", Reader.template(shot, r));
+                        put(icon, "spec", c.optString("base", c.optString("spec")));
+                        iconBox(boxes, checks, data, icon);
+                        checks.get(checks.size() - 1).setChecked(true);
+                      }
+                    }
+                    return true;
+                  });
+                  v.addView(pic, new LinearLayout.LayoutParams(-1, -2));
+                }
+                v.addView(boxes);
+                EditText unit = input(v, "Đơn vị (chỉ dùng khi không tích ô nào; thiết bị: bỏ trống)", c.has("ik") || c.has("tpl") ? "" : c.optString("unit"));
+                save.add(() -> {
+                  String title = name.getText().toString().trim();
+                  if (title.isEmpty()) return;
+                  int added = 0;
+                  for (int k = 0; k <= checks.size(); k++) {
+                    boolean plain = k == checks.size();
+                    if (plain ? added > 0 : !checks.get(k).isChecked()) continue;
+                    JSONObject o = new JSONObject(), it = plain ? new JSONObject() : data.get(k);
+                    String full = plain ? title : title + " · " + it.optString("label"), key = full;
+                    for (int n = 2; !used.add(key); n++) key = full + " " + n;
+                    put(o, "name", key); put(o, "title", title);
+                    put(o, "unit", plain ? unit.getText().toString().trim() : it.optString("unit"));
+                    put(o, "page", c.optInt("page")); put(o, "box", c.optString("box"));
+                    put(o, "val", plain ? c.optString("val") : it.optString("val"));
+                    for (String f : new String[] {"ik", "spec", "tpl"}) if (it.has(f)) put(o, f, it.optString(f));
+                    for (String f : new String[] {"items", "base"}) if (c.has(f)) put(o, f, c.opt(f));
+                    out.put(o);
+                    added++;
+                  }
+                });
+              }
+              dialog("Định danh thẻ", v, () -> {
+                for (Runnable r : save) r.run();
                 prefs().edit().putString("cards:" + pkg, out.toString()).apply();
-                for (int i = 0; i < on.size(); i++)
-                  if (on.get(i).isChecked() && names.get(i).getText().toString().trim().isEmpty()) { toast("Thẻ chưa có tên nên không được lưu"); break; }
                 render();
               }, () -> {
                 if (from.equals("found:") && Reader.self != null && Reader.self.resume && complete()) {
@@ -776,6 +821,15 @@ jobs:
                   Reader.self.start(15000);
                 }
               });
+            }
+            void iconBox(LinearLayout v, List<CheckBox> checks, List<JSONObject> data, JSONObject icon) {
+              int n = 1;
+              for (JSONObject d : data) if (d.has("tpl")) n++;
+              put(icon, "label", "Icon " + n); put(icon, "unit", "icon"); put(icon, "val", "1icon");
+              CheckBox cb = new CheckBox(this);
+              cb.setText("Icon " + n);
+              cb.setChecked(true);
+              v.addView(cb); checks.add(cb); data.add(icon);
             }
             // Hop doi sanh: the nguon -> thao tac tren the dich
             void link(JSONObject g, int edit) {
@@ -1124,7 +1178,12 @@ jobs:
                 if (c.optInt("page") != 0) continue;
                 need++;
                 String name = c.optString("name"), unit = c.optString("unit");
-                if (unit.equals("icon")) { if (icon(lines, c.optString("tpl")) != 1) return false; }
+                if (c.has("spec")) {
+                  List<List<Text.Line>> one = new ArrayList<>();
+                  one.add(lines);
+                  double v = value(one, c);
+                  if (Double.isNaN(v) || unit.equals("icon") && v != 1) return false;
+                }
                 else if (unit.isEmpty() ? device(lines, name) == null : Double.isNaN(value(lines, name, unit))) return false;
               }
               return need > 0;
@@ -1418,10 +1477,10 @@ jobs:
                 org.json.JSONArray a = new org.json.JSONArray(prefs().getString("cards:" + pkg, "[]"));
                 for (int i = 0; i < a.length(); i++) {
                   org.json.JSONObject o = a.getJSONObject(i);
-                  picked.add(o);
                   int page = o.optInt("page");
                   if (!o.optString("box").isEmpty() && shotFile(pkg, page).exists() && (first < 0 || page < first)) first = page;
                 }
+                picked.addAll(grouped(a));
               } catch (org.json.JSONException e) { return false; }
               if (first < 0) return false;
               resume = prefs().getBoolean("auto", false);
@@ -1520,40 +1579,23 @@ jobs:
                     if (o.optInt("page") != page) continue;
                     Rect b = Rect.unflattenFromString(o.optString("box"));
                   if (b == null) continue;
-                    pen.setColor(o.has("tpl") ? Color.BLUE : Color.RED);
+                    pen.setColor(Color.RED);
                     pen.setStyle(Paint.Style.STROKE);
                     c.drawRect(b, pen);
                     pen.setStyle(Paint.Style.FILL);
                     c.drawCircle(b.right, b.bottom, 28, pen);
-                  c.drawText("#" + (i + 1) + " " + o.optString("name") + " " + o.optString("val") + " [" + o.optString("unit") + "]", b.left, b.top - 8, pen);
+                  c.drawText("#" + (i + 1) + " " + o.optString("name"), b.left, b.top - 8, pen);
                   }
                 }
               };
-              final boolean[] iconMode = {false};
-              final Rect crop = new Rect();
-              final int[] drag = {-1, 0, 0, 0, 0}; // the dang keo, che do, x, y
+                            final int[] drag = {-1, 0, 0, 0, 0}; // the dang keo, che do, x, y
               image.setOnTouchListener((view, e) -> {
                 int x = (int) e.getRawX(), y = (int) e.getRawY(), w = bmp.getWidth(), ht = bmp.getHeight();
-                if (iconMode[0]) {
-                  if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) { drag[2] = x; drag[3] = y; }
-                  else if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
-                    crop.set(Math.min(x, drag[2]), Math.min(y, drag[3]), Math.max(x, drag[2]), Math.max(y, drag[3]));
-                    if (crop.intersect(0, 0, w, ht) && crop.width() >= 20 && crop.height() >= 20) {
-                      try {
-                        picked.add(new org.json.JSONObject().put("name", "Icon " + (picked.size() + 1)).put("unit", "icon").put("val", "1icon")
-                            .put("page", page).put("box", crop.flattenToString()).put("tpl", template(bmp, crop)));
-                      } catch (org.json.JSONException x2) {}
-                      iconMode[0] = false;
-                    }
-                    view.invalidate();
-                  }
-                  return true;
-                }
                 if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) {
                   drag[0] = -1;
                 drag[4] = 0;
                   for (int i = picked.size() - 1; i >= 0 && drag[0] < 0; i--) {
-                    if (picked.get(i).optInt("page") != page || picked.get(i).has("tpl")) continue;
+                    if (picked.get(i).optInt("page") != page) continue;
                     Rect b = Rect.unflattenFromString(picked.get(i).optString("box"));
                     if (b == null) continue;
                   if (Math.hypot(x - b.right, y - b.bottom) < 80) { drag[0] = i; drag[1] = 1; }
@@ -1571,11 +1613,12 @@ jobs:
                     b.bottom = Math.max(b.top + 50, b.bottom + y - drag[3]);
                   } else b.offset(x - drag[2], y - drag[3]);
                   org.json.JSONObject o = card(lines, b, page);
-                  if (o != null) picked.set(drag[0], o);
+                  if (o != null) {
+                    org.json.JSONObject old = picked.get(drag[0]);
+                    try { o.put("sel", old.opt("sel")).put("icons", old.opt("icons")); } catch (org.json.JSONException x2) {}
+                    picked.set(drag[0], o);
+                  }
                 }
-                // Cham (khong keo) vao khung co san: doi sang don vi tiep theo tim thay
-              if (e.getAction() == android.view.MotionEvent.ACTION_UP && drag[0] >= 0 && drag[4] == 0)
-                nextUnit(lines, picked.get(drag[0]));
               if (e.getAction() == android.view.MotionEvent.ACTION_DOWN || drag[4] == 1) {
               drag[2] = x;
                 drag[3] = y;
@@ -1610,14 +1653,6 @@ jobs:
                 bar.addView(b, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
               }
               root.addView(bar, new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM));
-            android.widget.LinearLayout tools = new android.widget.LinearLayout(this);
-            android.widget.Button list = new android.widget.Button(this), pic = new android.widget.Button(this);
-            list.setText("Lọc OCR");
-            list.setOnClickListener(v -> filter(lines, page, picked, image));
-            pic.setText("+ Icon");
-            pic.setOnClickListener(v -> { iconMode[0] = true; android.widget.Toast.makeText(this, "Kéo một khung sát quanh biểu tượng", 0).show(); });
-            tools.addView(list); tools.addView(pic);
-            root.addView(tools, new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.END));
               android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(-1, -1,
                   android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                   android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -1625,55 +1660,142 @@ jobs:
               shotView = root;
               wm.addView(root, lp);
             }
-            // Moi so lieu / trang thai OCR thanh mot muc de tich chon
-            List<org.json.JSONObject> items(List<Text.Line> lines, int page) {
-              List<org.json.JSONObject> out = new ArrayList<>();
-              Pattern any = Pattern.compile("(-?\\d+(?:[.,]\\d+)?)\\s?([^\\d\\s:;,.\\-]{0,6})$");
+            static boolean label(String t) { return t.matches(".*\\p{L}{2,}.*") && word(norm(t)) < 0 && !NUM.matcher(t).find(); }
+            // OCR an: moi so lieu / trang thai nam trong khung la mot muc
+            org.json.JSONObject card(List<Text.Line> lines, Rect box, int page) {
+              List<Text.Line> in = new ArrayList<>();
               for (Text.Line l : lines) {
                 Rect a = l.getBoundingBox();
-                String text = l.getText().trim();
-                if (a == null || text.matches(".*(\\d{4}-\\d\\d|\\d\\d:\\d\\d).*")) continue;
-                boolean dev = word(norm(text)) >= 0;
-                Matcher m = NUM.matcher(text);
-                if (!dev && !m.find()) { m = any.matcher(text); if (!m.find()) continue; }
-                String unit = dev ? "" : m.group(2).isEmpty() ? "số" : m.group(2);
-                String name = dev ? "" : text.substring(0, m.start()).replaceAll("[:=]", "").trim();
-                Rect box = new Rect(a);
-                if (!name.matches(".*\\p{L}{2,}.*")) {
-                  // ten: dong chu gan nhat o phia tren hoac ben trai
-                  Text.Line best = null;
-                  double near = a.height() * 6;
-                  for (Text.Line k : lines) {
-                    Rect c = k.getBoundingBox();
-                    if (c == null || k == l || c.centerY() > a.bottom || word(norm(k.getText())) >= 0 || NUM.matcher(k.getText()).find() || !k.getText().matches(".*\\p{L}{2,}.*")) continue;
-                    double d = Math.hypot((c.left - a.left) * 0.5, c.centerY() - a.centerY());
-                    if (d < near) { near = d; best = k; }
+                if (a != null && box.contains(a.centerX(), a.centerY())) in.add(l);
+              }
+              Text.Line title = null, state = null;
+              for (Text.Line l : in) if (word(norm(l.getText())) >= 0) state = l;
+              for (Text.Line l : in) {
+                if (!label(l.getText())) continue;
+                int y = l.getBoundingBox().top;
+                if (state != null) {
+                  if (y < state.getBoundingBox().top && (title == null || y > title.getBoundingBox().top)) title = l;
+                } else if (title == null || y < title.getBoundingBox().top) title = l;
+              }
+              try {
+                String name = title == null ? "" : title.getText().trim();
+                org.json.JSONObject base = new org.json.JSONObject().put("box", box.flattenToString()).put("anchor", norm(name).trim());
+                if (title != null) base.put("ax", title.getBoundingBox().centerX()).put("ay", title.getBoundingBox().centerY());
+                org.json.JSONArray items = new org.json.JSONArray();
+                StringBuilder all = new StringBuilder();
+                Map<String, Integer> count = new HashMap<>();
+                for (Text.Line l : in) {
+                  String text = l.getText().trim();
+                  all.append(text).append("; ");
+                  if (l == title || text.matches(".*(\\d{4}-\\d\\d|\\d\\d:\\d\\d).*")) continue;
+                  Rect a = l.getBoundingBox();
+                  List<String[]> found = new ArrayList<>(); // nhan, don vi, gia tri
+                  int w = word(norm(text));
+                  if (w >= 0) found.add(new String[] {"Trạng thái", "trạng thái", w == 1 ? "Đang bật" : "Đang tắt"});
+                  else {
+                    Matcher m = NUM.matcher(text);
+                    int from = 0;
+                    while (m.find()) {
+                      found.add(new String[] {text.substring(from, m.start()), m.group(2), m.group(1) + m.group(2)});
+                      from = m.end();
+                    }
+                    Matcher plain = Pattern.compile("(-?\\d+(?:[.,]\\d+)?)$").matcher(text);
+                    if (found.isEmpty() && plain.find()) found.add(new String[] {text.substring(0, plain.start()), "số", plain.group(1)});
                   }
-                  if (best == null) continue;
-                  name = best.getText().trim();
-                  box.union(best.getBoundingBox());
+                  for (String[] f : found) {
+                    String key = f[0].replaceAll("[:=|]", "").trim();
+                    if (!key.matches(".*\\p{L}{2,}.*")) {
+                      // nhan la dong chu gan nhat phia tren
+                      double near = Double.MAX_VALUE;
+                      key = f[1];
+                      for (Text.Line k : in) {
+                        Rect c = k.getBoundingBox();
+                        double d = Math.hypot(c.left - a.left, c.centerY() - a.centerY());
+                        if (k != title && label(k.getText()) && c.centerY() < a.centerY() && d < near) { near = d; key = k.getText().trim(); }
+                      }
+                    }
+                    int n = count.getOrDefault(l.hashCode() + f[1], 0);
+                    count.put(l.hashCode() + f[1], n + 1);
+                    org.json.JSONObject spec = new org.json.JSONObject(base.toString()).put("rx", a.centerX() - box.left).put("ry", a.centerY() - box.top).put("n", n);
+                    items.put(new org.json.JSONObject().put("label", key).put("unit", f[1]).put("val", f[2]).put("ik", key + "|" + f[1]).put("spec", spec.toString()));
+                  }
                 }
+                return new org.json.JSONObject().put("name", name).put("unit", "").put("page", page).put("box", box.flattenToString())
+                    .put("val", state == null ? "" : word(norm(state.getText())) == 1 ? "Đang bật" : "Đang tắt")
+                    .put("items", items).put("base", base.toString()).put("now", "(" + all + "trang " + (page + 1) + ")");
+              } catch (org.json.JSONException e) { return null; }
+            }
+            // Gop cac thong tin cung mot khung thanh mot the de sua lai
+            static List<org.json.JSONObject> grouped(org.json.JSONArray flat) {
+              Map<String, org.json.JSONObject> out = new LinkedHashMap<>();
+              for (int i = 0; i < flat.length(); i++) {
+                org.json.JSONObject c = flat.optJSONObject(i);
+                String key = c.optString("box").isEmpty() ? c.optString("name") : c.optInt("page") + "|" + c.optString("box");
                 try {
-                  out.add(new org.json.JSONObject().put("name", name).put("unit", unit).put("page", page).put("box", box.flattenToString())
-                      .put("val", dev ? text : m.group(1) + unit).put("now", "(" + text + ")"));
+                  org.json.JSONObject g = out.get(key);
+                  if (g == null) {
+                    g = new org.json.JSONObject(c.toString()).put("name", c.optString("title", c.optString("name")));
+                    if (!g.has("sel")) g.put("sel", new org.json.JSONArray());
+                    if (!g.has("icons")) g.put("icons", new org.json.JSONArray());
+                    if (c.has("ik") || c.has("tpl")) g.put("unit", "");
+                    g.remove("ik"); g.remove("tpl");
+                    out.put(key, g);
+                  }
+                  if (c.has("ik")) g.getJSONArray("sel").put(c.optString("ik"));
+                  if (c.has("tpl")) g.getJSONArray("icons").put(new org.json.JSONObject().put("tpl", c.optString("tpl")).put("spec", c.optString("spec")));
                 } catch (org.json.JSONException e) {}
               }
-              return out;
+              return new ArrayList<>(out.values());
             }
-            void filter(List<Text.Line> lines, int page, List<org.json.JSONObject> picked, android.view.View image) {
-              List<org.json.JSONObject> all = items(lines, page);
-              String[] labels = new String[all.size()];
-              boolean[] on = new boolean[all.size()];
-              for (int i = 0; i < labels.length; i++) labels[i] = all.get(i).optString("name") + ": " + all.get(i).optString("val");
-              android.app.AlertDialog d = new android.app.AlertDialog.Builder(new android.view.ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault_Light))
-                  .setTitle("Tích thông tin cần lấy")
-                  .setMultiChoiceItems(labels, on, (x, i, c) -> on[i] = c)
-                  .setPositiveButton("Thêm", (x, w) -> { for (int i = 0; i < on.length; i++) if (on[i]) picked.add(all.get(i)); image.invalidate(); })
-                  .setNegativeButton("Đóng", null).create();
-              d.getWindow().setType(android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
-              d.show();
+            // Vung the tren man hinh hien tai (doi theo tieu de the), null neu khong thay tieu de
+            static Rect area(List<Text.Line> lines, org.json.JSONObject s) {
+              Rect b = Rect.unflattenFromString(s.optString("box"));
+              String anchor = s.optString("anchor");
+              if (b == null || anchor.isEmpty()) return b;
+              Rect best = null;
+              double near = Double.MAX_VALUE;
+              for (Text.Line l : lines) {
+                Rect c = l.getBoundingBox();
+                if (c == null || !norm(l.getText()).contains(anchor)) continue;
+                double d = Math.hypot(c.centerX() - s.optInt("ax"), c.centerY() - s.optInt("ay"));
+                if (d < near) { near = d; best = c; }
+              }
+              if (best == null) return null;
+              b.offset(best.centerX() - s.optInt("ax"), best.centerY() - s.optInt("ay"));
+              return b;
             }
-            // 3) Bieu tuong: mau = "x,y,rong,cao;PNG base64" (canh dai nhat 24 diem)
+            // Chi doi sanh trong vung the, lay gia tri gan vi tri da chon
+            static double region(List<Text.Line> lines, org.json.JSONObject s, String unit) {
+              Rect b = area(lines, s);
+              if (b == null) return Double.NaN;
+              int tx = b.left + s.optInt("rx"), ty = b.top + s.optInt("ry");
+              double value = Double.NaN, near = Double.MAX_VALUE;
+              for (Text.Line l : lines) {
+                Rect a = l.getBoundingBox();
+                if (a == null || !b.contains(a.centerX(), a.centerY())) continue;
+                double d = Math.hypot(a.centerX() - tx, a.centerY() - ty);
+                if (d > Math.max(60, a.height() * 2.5)) continue;
+                if (unit.equals("trạng thái")) {
+                  int w = word(norm(l.getText()));
+                  if (w >= 0 && d < near) { near = d; value = w; }
+                  continue;
+                }
+                boolean power = unit.equalsIgnoreCase("W") || unit.equalsIgnoreCase("kW");
+                Matcher m = (power ? NUM : pat(unit)).matcher(l.getText());
+                int n = 0;
+                while (m.find()) {
+                  String u = m.groupCount() < 2 ? unit : m.group(2);
+                  double v = Double.parseDouble(m.group(1).replace(',', '.'));
+                  if (power && u.equalsIgnoreCase("W") && unit.equalsIgnoreCase("kW")) v /= 1000;
+                  else if (power && u.equalsIgnoreCase("kW") && unit.equalsIgnoreCase("W")) v *= 1000;
+                  else if (!u.equalsIgnoreCase(unit)) continue;
+                  double score = d + Math.abs(n++ - s.optInt("n")) * 1000;
+                  if (score < near) { near = score; value = unit.equals("%") ? Math.abs(v) : v; }
+                }
+              }
+              return value;
+            }
+            // Bieu tuong: mau = "x,y,rong,cao;PNG base64" (canh dai nhat 24 diem)
             static String template(Bitmap bmp, Rect r) {
               float f = 24f / Math.max(r.width(), r.height());
               Bitmap small = Bitmap.createScaledBitmap(Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height()),
@@ -1687,120 +1809,44 @@ jobs:
               b.getPixels(p, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
               return p;
             }
-            // 1 = thay bieu tuong, 0 = khong thay, NaN = khong doc duoc man hinh
-            static double icon(List<Text.Line> lines, String tpl) {
-              if (!(lines instanceof Shot) || lines.size() < 3 || !tpl.contains(";")) return Double.NaN;
-              Bitmap screen = ((Shot) lines).bmp;
-              String[] part = tpl.split(";"), n = part[0].split(",");
-              int x = Integer.parseInt(n[0]), y = Integer.parseInt(n[1]), w = Integer.parseInt(n[2]), h = Integer.parseInt(n[3]);
-              byte[] png = android.util.Base64.decode(part[1], android.util.Base64.DEFAULT);
-              Bitmap t = BitmapFactory.decodeByteArray(png, 0, png.length);
-              int tw = t.getWidth(), th = t.getHeight();
-              int[] tp = pixels(t);
-              // tim quanh vi tri cu: ngang 1 lan, doc 3 lan kich thuoc bieu tuong
-              Rect area = new Rect(x - w, y - 3 * h, x + 2 * w, y + 4 * h);
-              if (!area.intersect(0, 0, screen.getWidth(), screen.getHeight())) return 0;
-              Bitmap crop = Bitmap.createBitmap(screen, area.left, area.top, area.width(), area.height());
-              for (float z : new float[] {1f, 0.9f, 1.1f}) {
-                int sw = Math.round(area.width() * tw * z / w), sh = Math.round(area.height() * th * z / h);
-                if (sw < tw || sh < th) continue;
-                int[] sp = pixels(Bitmap.createScaledBitmap(crop, sw, sh, true));
-                for (int oy = 0; oy <= sh - th; oy++)
-                  for (int ox = 0; ox <= sw - tw; ox++) {
-                    double a = 0, b = 0, aa = 0, bb = 0, ab = 0, color = 0;
-                    for (int j = 0; j < th; j++)
-                      for (int i = 0; i < tw; i++) {
-                        int p = sp[(oy + j) * sw + ox + i], q = tp[j * tw + i];
-                        double u = Color.red(p) + Color.green(p) + Color.blue(p), v = Color.red(q) + Color.green(q) + Color.blue(q);
-                        a += u; b += v; aa += u * u; bb += v * v; ab += u * v;
-                        color += Math.abs(Color.red(p) - Color.red(q)) + Math.abs(Color.green(p) - Color.green(q)) + Math.abs(Color.blue(p) - Color.blue(q));
-                      }
-                    int c = tw * th;
-                    double va = aa - a * a / c, vb = bb - b * b / c;
-                    double same = vb < 1 ? 1 : va < 1 ? 0 : (ab - a * b / c) / Math.sqrt(va * vb);
-                    // giong hinh dang VA giong mau (phan biet icon xanh/do)
-                    if (same > 0.85 && color / c / 3 < 35) return 1;
-                  }
-              }
-              return 0;
-            }
-            // Khoanh vung quanh diem cham va lay ten, don vi
-            // Cac don vi quanh khung (gan nhat truoc): don vi -> gia tri
-            Map<String, String> units(List<Text.Line> lines, Rect box) {
-              Rect wide = new Rect(box);
-              wide.inset(-box.width() / 4, -box.height() / 2);
-              TreeMap<Double, Matcher> found = new TreeMap<>();
-              for (Text.Line l : lines) {
-                Rect a = l.getBoundingBox();
-                if (a == null || !wide.contains(a.centerX(), a.centerY())) continue;
-                Matcher m = NUM.matcher(l.getText());
-                double d = Math.hypot(a.centerX() - box.centerX(), a.centerY() - box.centerY());
-                while (m.find()) {
-                  found.put(d, NUM.matcher(m.group()));
-                  d += 0.001;
-                }
-              }
-              Map<String, String> out = new LinkedHashMap<>();
-              for (Matcher m : found.values())
-                if (m.find() && !out.containsKey(m.group(2))) out.put(m.group(2), (m.group(2).equals("%") ? m.group(1).replace("-", "") : m.group(1)) + m.group(2));
-              return out;
-            }
-            void nextUnit(List<Text.Line> lines, org.json.JSONObject o) {
-              Rect box = Rect.unflattenFromString(o.optString("box"));
-              if (box == null) return;
-              Map<String, String> found = units(lines, box);
-              if (found.isEmpty()) {
-                android.widget.Toast.makeText(this, "Không thấy số có đơn vị quanh khung, hãy nới khung", 0).show();
-                return;
-              }
-              List<String> list = new ArrayList<>(found.keySet());
-              String now = o.optString("unit");
-              // The dung luong pin: lan cham dau uu tien %
-              String next = norm(o.optString("name")).contains("dung luong") && !now.equals("%") && list.contains("%")
-                  ? "%" : list.get((list.indexOf(now) + 1) % list.size());
-              try { o.put("unit", next).put("val", found.get(next)); } catch (org.json.JSONException e) {}
-            }
-            org.json.JSONObject card(List<Text.Line> lines, Rect box, int page) {
-                int x = box.centerX(), y = box.centerY();
-              String name = "", unit = "", val = "";
-              boolean device = false;
-              StringBuilder all = new StringBuilder();
-              double best = Double.MAX_VALUE, bestUnit = Double.MAX_VALUE;
-              for (Text.Line l : lines) {
-                Rect a = l.getBoundingBox();
-                if (a == null || !box.contains(a.centerX(), a.centerY())) continue;
-                String text = l.getText();
-                all.append(text).append("; ");
-                String n = norm(text);
-                if (word(n) >= 0) { device = true; val = word(n) == 1 ? "Đang bật" : "Đang tắt"; continue; }
-                Matcher m = NUM.matcher(text);
-                if (m.find() && Math.hypot(a.centerX() - x, a.centerY() - y) < bestUnit) { bestUnit = Math.hypot(a.centerX() - x, a.centerY() - y); unit = m.group(2); if (!device) val = (unit.equals("%") ? m.group(1).replace("-", "") : m.group(1)) + unit; }
-                String label = NUM.matcher(text).replaceAll("").replaceAll("[:=]", "").trim();
-                double d = Math.hypot(a.centerX() - x, a.centerY() - y);
-                if (label.matches(".*\\p{L}{2,}.*") && d < best) { best = d; name = label; }
-              }
-              // Chua thay don vi: do them quanh khung
-                  if (unit.isEmpty() && !device) {
-                    Rect wide = new Rect(box);
-                    wide.inset(-box.width() / 4, -box.height() / 2);
-                    double near = Double.MAX_VALUE;
-                    for (Text.Line l : lines) {
-                      Rect a = l.getBoundingBox();
-                      Matcher m = NUM.matcher(l.getText());
-                      if (a == null || !wide.contains(a.centerX(), a.centerY()) || !m.find()) continue;
-                      double d = Math.hypot(a.centerX() - x, a.centerY() - y);
-                      if (d < near) { near = d; unit = m.group(2); val = (unit.equals("%") ? m.group(1).replace("-", "") : m.group(1)) + unit; }
+
+            // 1 = thay bieu tuong trong vung, 0 = khong thay, NaN = khong doc duoc man hinh
+            static double icon(List<Text.Line> lines, String tpl, Rect within) {
+                if (!(lines instanceof Shot) || lines.size() < 3 || !tpl.contains(";")) return Double.NaN;
+                Bitmap screen = ((Shot) lines).bmp;
+                String[] part = tpl.split(";"), n = part[0].split(",");
+                int x = Integer.parseInt(n[0]), y = Integer.parseInt(n[1]), w = Integer.parseInt(n[2]), h = Integer.parseInt(n[3]);
+                byte[] png = android.util.Base64.decode(part[1], android.util.Base64.DEFAULT);
+                Bitmap t = BitmapFactory.decodeByteArray(png, 0, png.length);
+                int tw = t.getWidth(), th = t.getHeight();
+                int[] tp = pixels(t);
+                // tim quanh vi tri cu: ngang 1 lan, doc 3 lan kich thuoc bieu tuong
+                Rect area = within != null ? new Rect(within) : new Rect(x - w, y - 3 * h, x + 2 * w, y + 4 * h);
+                if (!area.intersect(0, 0, screen.getWidth(), screen.getHeight())) return 0;
+                Bitmap crop = Bitmap.createBitmap(screen, area.left, area.top, area.width(), area.height());
+                for (float z : new float[] {1f, 0.9f, 1.1f}) {
+                  int sw = Math.round(area.width() * tw * z / w), sh = Math.round(area.height() * th * z / h);
+                  if (sw < tw || sh < th) continue;
+                  int[] sp = pixels(Bitmap.createScaledBitmap(crop, sw, sh, true));
+                  for (int oy = 0; oy <= sh - th; oy++)
+                    for (int ox = 0; ox <= sw - tw; ox++) {
+                      double a = 0, b = 0, aa = 0, bb = 0, ab = 0, color = 0;
+                      for (int j = 0; j < th; j++)
+                        for (int i = 0; i < tw; i++) {
+                          int p = sp[(oy + j) * sw + ox + i], q = tp[j * tw + i];
+                          double u = Color.red(p) + Color.green(p) + Color.blue(p), v = Color.red(q) + Color.green(q) + Color.blue(q);
+                          a += u; b += v; aa += u * u; bb += v * v; ab += u * v;
+                          color += Math.abs(Color.red(p) - Color.red(q)) + Math.abs(Color.green(p) - Color.green(q)) + Math.abs(Color.blue(p) - Color.blue(q));
+                        }
+                      int c = tw * th;
+                      double va = aa - a * a / c, vb = bb - b * b / c;
+                      double same = vb < 1 ? 1 : va < 1 ? 0 : (ab - a * b / c) / Math.sqrt(va * vb);
+                      // giong hinh dang VA giong mau (phan biet icon xanh/do)
+                      if (same > 0.85 && color / c / 3 < 35) return 1;
                     }
-                  }
-                if (!device && norm(name).contains("dung luong") && units(lines, box).containsKey("%")) {
-                  unit = "%";
-                  val = units(lines, box).get("%");
                 }
-              try {
-                return new org.json.JSONObject().put("name", name).put("val", val).put("unit", device ? "" : unit)
-                    .put("now", "(" + all + "trang " + (page + 1) + ")").put("page", page).put("box", box.flattenToString());
-              } catch (org.json.JSONException e) { return null; }
-            }
+                return 0;
+              }
             static final String CLOCK = "Thời gian hệ thống";
               static boolean timeOnly(org.json.JSONObject r) { return r.optString("op").equals("từ") && !r.has("and"); }
               static String dayNames(int days) {
@@ -1823,7 +1869,17 @@ jobs:
                 return r.optString("op").equals(">=") ? v >= r.optDouble("val") : v <= r.optDouble("val");
               }
               static double value(List<List<Text.Line>> got, org.json.JSONObject r) {
-                if (r.optString("unit").equals("icon")) return r.optInt("page") < got.size() ? icon(got.get(r.optInt("page")), r.optString("tpl")) : Double.NaN;
+                if (r.has("spec")) {
+                  if (got.isEmpty() || r.optInt("page") >= got.size() || Double.isNaN(fresh(got.get(0)))) return Double.NaN;
+                  List<Text.Line> page = got.get(r.optInt("page"));
+                  if (page == null) return Double.NaN;
+                  try {
+                    org.json.JSONObject s = new org.json.JSONObject(r.optString("spec"));
+                    if (!r.optString("unit").equals("icon")) return region(page, s, r.optString("unit"));
+                    Rect in = area(page, s);
+                    return in == null ? Double.NaN : icon(page, r.optString("tpl"), in);
+                  } catch (org.json.JSONException e) { return Double.NaN; }
+                }
                 if (r.optString("src").equals(CLOCK)) {
                   Calendar c = Calendar.getInstance();
                   return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
@@ -1956,7 +2012,7 @@ jobs:
                     org.json.JSONObject cd = cards.optJSONObject(j);
                     try {
                       double v = value(got, new org.json.JSONObject().put("src", cd.optString("name"))
-                          .put("unit", cd.optString("unit")).put("page", cd.optInt("page")).put("tpl", cd.optString("tpl")));
+                          .put("unit", cd.optString("unit")).put("page", cd.optInt("page")).put("tpl", cd.optString("tpl")).putOpt("spec", cd.opt("spec")));
                       vals.put(cd.optString("name"), Double.isNaN(v) ? "không đọc được" : v + cd.optString("unit"));
                     } catch (org.json.JSONException e) {}
                   }
