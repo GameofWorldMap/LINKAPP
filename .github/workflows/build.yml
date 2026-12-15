@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 53; versionName '5.3' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 54; versionName '5.4' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -556,6 +556,22 @@ jobs:
               final ImageView pic;
               final Runnable changed;
               String lastCard, lastItem;
+              RadioGroup std;
+              // Liet ke mau chuan, chon san mau cua crop hien tai (hoac mau da luu trong lien ket)
+              void standards(JSONObject c, String saved) {
+                std.removeAllViews();
+                String[] own = (saved.isEmpty() ? c.optString("tpl") : saved).split(",");
+                if (!c.has("tpl") || own.length != 6) return;
+                for (int id : Reader.masters(prefs())) {
+                  RadioButton b = new RadioButton(Main.this);
+                  b.setId(1000 + id);
+                  b.setText("Mẫu chuẩn " + (id + 1));
+                  android.graphics.Bitmap bmp = Reader.picture(prefs(), id + ",1,1,64,64,64");
+                  if (bmp != null) b.setCompoundDrawablesWithIntrinsicBounds(null, null, new android.graphics.drawable.BitmapDrawable(getResources(), bmp), null);
+                  std.addView(b);
+                  if (String.valueOf(id).equals(own[0])) std.check(1000 + id);
+                }
+              }
               Cond(LinearLayout v, List<JSONObject> src, Runnable changed) {
                 this.src = src; this.changed = changed;
                 for (JSONObject c : src) if (!cards.contains(title(c))) cards.add(title(c));
@@ -563,6 +579,7 @@ jobs:
                 text(v, "Thông số"); item = spin(v, names);
                 pic = new ImageView(Main.this); v.addView(pic, new LinearLayout.LayoutParams(-2, -2));
                 op = spin(v, ops);
+                std = new RadioGroup(Main.this); v.addView(std);
                 color = spin(v, Arrays.asList("Như mẫu", "Đỏ", "Cam", "Vàng", "Xanh lá", "Xanh dương", "Tím", "Xám", "Trắng", "Đen"));
                 val = input(v, "Giá trị", "");
                 AdapterView.OnItemSelectedListener l = new AdapterView.OnItemSelectedListener() {
@@ -596,12 +613,14 @@ jobs:
                   op.setSelection(0);
                   val.setInputType(k.equals("num") ? 8194 : 1);
                   android.graphics.Bitmap bmp = Reader.picture(prefs(), chosen().optString("tpl"));
+                  standards(chosen(), "");
                   pic.setImageBitmap(bmp);
                 }
                 String k = kind();
                 val.setVisibility(k.equals("num") || k.equals("text") ? 0 : 8);
                 op.setVisibility(k.equals("time") ? 8 : 0);
                 color.setVisibility("có màu".equals(op.getSelectedItem()) ? 0 : 8);
+                std.setVisibility(k.equals("icon") ? 0 : 8);
                 changed.run();
               }
               void set(JSONObject r) {
@@ -622,12 +641,17 @@ jobs:
                   for (int i = 0; i < color.getCount(); i++) if (color.getItemAtPosition(i).equals(r.optString("val"))) color.setSelection(i);
                   val.setText(r.optString("val"));
                   pic.setImageBitmap(Reader.picture(prefs(), o.optString("tpl")));
+                  standards(o, r.optString("std"));
                 }
               }
               boolean fill(JSONObject r) {
                 JSONObject c = chosen();
                 put(r, "src", c.optString("name")); put(r, "unit", c.optString("unit")); put(r, "page", c.optInt("page"));
                 for (String f : new String[] {"tpl", "spec"}) if (c.has(f)) put(r, f, c.optString(f));
+                if (kind().equals("icon") && std.getCheckedRadioButtonId() >= 1000) {
+                  String[] own = c.optString("tpl").split(",", 2);
+                  put(r, "std", (std.getCheckedRadioButtonId() - 1000) + "," + own[1]);
+                }
                 if (kind().equals("time")) return true;
                 String o = String.valueOf(op.getSelectedItem()), x = val.getText().toString().trim();
                 put(r, "op", o);
@@ -891,8 +915,18 @@ jobs:
                 for (int k = 0; icons != null && k < icons.length(); k++) iconBox(boxes, checks, data, icons.optJSONObject(k));
                 android.graphics.Bitmap shot = android.graphics.BitmapFactory.decodeFile(new java.io.File(getFilesDir(), "shot_" + pkg + "_" + c.optInt("page") + ".png").getPath());
                 android.graphics.Rect box = android.graphics.Rect.unflattenFromString(c.optString("box"));
+                v.addView(boxes);
+                CheckBox want = new CheckBox(this);
+                want.setText("Icon (cắt từ ảnh thẻ)");
+                v.addView(want);
+                LinearLayout crop = column();
+                crop.setPadding(0, 0, 0, 0);
+                crop.setVisibility(8);
+                v.addView(crop);
+                want.setOnCheckedChangeListener((x, on) -> crop.setVisibility(on ? 0 : 8));
+                want.setEnabled(shot != null);
                 if (shot != null && box != null && box.intersect(0, 0, shot.getWidth(), shot.getHeight())) {
-              text(v, "Cắt icon: kéo khung xanh tới icon, kéo chấm tròn để đổi cỡ");
+              text(crop, "Cắt icon: kéo khung xanh tới icon, kéo chấm tròn để đổi cỡ");
               android.graphics.Bitmap part = android.graphics.Bitmap.createBitmap(shot, box.left, box.top, box.width(), box.height());
               int side = Math.max(16, Math.min(part.getWidth(), part.getHeight()) / 3);
               android.graphics.Rect frame = new android.graphics.Rect(0, 0, side, side);
@@ -936,8 +970,8 @@ jobs:
                   return true;
                 }
               };
-              v.addView(pic, new LinearLayout.LayoutParams(-1, -2));
-              button(v, "✓ Cắt icon trong khung", () -> {
+              crop.addView(pic, new LinearLayout.LayoutParams(-1, -2));
+              button(crop, "✓ Cắt icon trong khung", () -> {
                 android.graphics.Rect r = new android.graphics.Rect(frame);
                 r.offset(box.left, box.top);
                 if (!r.intersect(box) || r.width() < 16 || r.height() < 16) { toast("Khung quá nhỏ"); return; }
@@ -949,7 +983,6 @@ jobs:
                 iconBox(boxes, checks, data, icon);
               });
             }
-                v.addView(boxes);
                 EditText unit = input(v, "Đơn vị (chỉ dùng khi không tích ô nào; thiết bị: bỏ trống)", c.has("ik") || c.has("tpl") ? "" : c.optString("unit"));
                 save.add(() -> {
                   String title = name.getText().toString().trim();
@@ -2039,6 +2072,21 @@ jobs:
               int c = tone(px, m, r.width(), b);
               return id + "," + w + "," + h + "," + Color.red(c) + "," + Color.green(c) + "," + Color.blue(c);
             }
+            // Cac mau chuan dang duoc the da luu su dung
+            static List<Integer> masters(SharedPreferences p) {
+              TreeSet<Integer> ids = new TreeSet<>();
+              for (Map.Entry<String, ?> e : p.getAll().entrySet()) {
+                if (!e.getKey().startsWith("cards:")) continue;
+                try {
+                  org.json.JSONArray a = new org.json.JSONArray(String.valueOf(e.getValue()));
+                  for (int i = 0; i < a.length(); i++) {
+                    String[] v = a.getJSONObject(i).optString("tpl").split(",");
+                    if (v.length == 6) ids.add(Integer.parseInt(v[0]));
+                  }
+                } catch (org.json.JSONException x) {}
+              }
+              return new ArrayList<>(ids);
+            }
             static Bitmap picture(SharedPreferences p, String tpl) {
               String[] v = tpl.split(",");
               String text = v.length == 6 ? p.getString("ico:" + v[0], "") : "";
@@ -2129,7 +2177,7 @@ jobs:
                                 }
                                 if (!unit.equals("icon")) return region(page, s, unit);
                     Rect in = area(page, s);
-                    return in == null ? Double.NaN : icon(page, r.optString("tpl"), in, op, r.optString("val"));
+                    return in == null ? Double.NaN : icon(page, r.optString("std", r.optString("tpl")), in, op, r.optString("val"));
                   } catch (org.json.JSONException e) { return Double.NaN; }
                 }
                 if (r.optString("src").equals(CLOCK)) {
