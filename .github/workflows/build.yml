@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 55; versionName '5.5' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 56; versionName '5.6' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -216,7 +216,40 @@ jobs:
                 if (clock) for (int k = rs.length() - 1; k >= 0; k--) if (rs.optJSONObject(k).optString("src").equals(Reader.CLOCK)) rs.remove(k);
                 keep(); if (!complete()) halt(); render();
               });
-              if (g.has("pkg")) button(box, "Thẻ nguồn (" + cards(g.optString("pkg")).length() + ")", () -> setup(g.optString("pkg")));
+              if (g.has("pkg")) {
+                String src = g.optString("pkg"), srcApp = g.optString("app");
+                button(box, "Thẻ nguồn: " + srcApp + " (" + Reader.grouped(cards(src)).size() + ")", () -> setup(src));
+                button(box, "Xóa app nguồn " + srcApp, () -> new AlertDialog.Builder(this).setTitle("Xóa app nguồn " + srcApp)
+                    .setMessage("Xóa luôn các thẻ nguồn và những liên kết dùng thẻ này?")
+                    .setPositiveButton("Xóa", (a, b) -> {
+                      keep();
+                      Set<String> names = new HashSet<>();
+                      JSONArray mine = cards(src);
+                      for (int k = 0; k < mine.length(); k++) names.add(mine.optJSONObject(k).optString("name"));
+                      JSONArray rs = g.optJSONArray("rules");
+                      for (int k = rs.length() - 1; k >= 0; k--) {
+                        JSONObject r = rs.optJSONObject(k);
+                        if (names.contains(r.optString("src"))) { rs.remove(k); continue; }
+                        JSONArray and = r.optJSONArray("and"), left = new JSONArray();
+                        for (int m = 0; and != null && m < and.length(); m++) if (!names.contains(and.optJSONObject(m).optString("src"))) left.put(and.optJSONObject(m));
+                        if (and != null) { if (left.length() == 0) r.remove("and"); else put(r, "and", left); }
+                      }
+                      // chi xoa du lieu cua app khi khong con nhom nao khac dung no
+                      boolean shared = false;
+                      for (int k = 0; k < groups.length(); k++) {
+                        JSONObject o = groups.optJSONObject(k);
+                        if (o == g) continue;
+                        shared |= o.optString("pkg").equals(src);
+                        for (int m = 0; m < o.optJSONArray("targets").length(); m++) shared |= o.optJSONArray("targets").optJSONObject(m).optString("pkg").equals(src);
+                      }
+                      if (!shared) {
+                        prefs().edit().remove("cards:" + src).remove("found:" + src).remove("steps:" + src).apply();
+                        for (int k = 0; k < 10; k++) new java.io.File(getFilesDir(), "shot_" + src + "_" + k + ".png").delete();
+                      }
+                      g.remove("pkg"); g.remove("app");
+                      savers.clear(); keep(); if (!complete()) halt(); render();
+                    }).setNegativeButton("Hủy", null).show());
+              }
                 button(box, "+ Thêm app đích", () -> pick((pkg, app) -> {
                   JSONObject d = new JSONObject();
                   put(d, "pkg", pkg); put(d, "app", app);
@@ -225,7 +258,7 @@ jobs:
                 for (int j = 0; j < t.length(); j++) {
                   final int n = j;
                   String pkg = t.optJSONObject(j).optString("pkg"), app = t.optJSONObject(j).optString("app");
-                  button(box, "Thẻ đích: " + app + " (" + cards(pkg).length() + ")", () -> setup(pkg));
+                  button(box, "Thẻ đích: " + app + " (" + Reader.grouped(cards(pkg)).size() + ")", () -> setup(pkg));
                   JSONArray devs = cards(pkg);
                 for (int k = 0; k < devs.length(); k++) {
                   String dn = devs.optJSONObject(k).optString("name");
