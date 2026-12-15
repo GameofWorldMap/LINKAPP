@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 56; versionName '5.6' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 57; versionName '5.7' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -1348,6 +1348,10 @@ jobs:
               return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
                   .toLowerCase(Locale.ROOT).replace('đ', 'd');
             }
+            boolean alive(String pkg, long spent) {
+              AccessibilityNodeInfo root = getRootInActiveWindow();
+              return root != null && pkg.contentEquals(String.valueOf(root.getPackageName())) && (root.getChildCount() > 0 || spent > 3000);
+            }
             boolean showing(String pkg) {
               AccessibilityNodeInfo root = getRootInActiveWindow();
               return root != null && pkg.contentEquals(String.valueOf(root.getPackageName()));
@@ -1398,10 +1402,10 @@ jobs:
               String steps = prefs().getString("steps:" + pkg, "");
               java.util.function.Predicate<List<Text.Line>> ready = l -> loaded(pkg, l);
               Runnable read = () -> until(id, pkg, ready, 9000, lines -> {
-                if (lines == null) why = " (app không ở trên màn hình)";
+                if (lines == null && why.isEmpty()) why = " (app không ở trên màn hình)";
                 next.accept(lines);
               });
-              if (!steps.isEmpty()) settle(id, pkg, null, 1500, 3, 8000, () -> play(id, pkg, steps.split(";"), 0, read));
+              if (!steps.isEmpty()) settle(id, pkg, null, 2500, 3, 8000, () -> play(id, pkg, steps.split(";"), 0, read));
               else if (!refresh) read.run();
               else until(id, pkg, ready, 7000, first -> {
                 if (showing(pkg)) {
@@ -1598,7 +1602,7 @@ jobs:
               later(id, 450, () -> {
                 long spent = System.currentTimeMillis() - w.t0;
                 if (spent >= max) { next.run(); return; }
-                if (!showing(pkg)) { look(id, pkg, w, floor, calm, max, next); return; }
+                if (!alive(pkg, spent)) { look(id, pkg, w, floor, calm, max, next); return; }
                 grab(id, b -> {
                   if (b == null) { look(id, pkg, w, floor, calm, max, next); return; }
                   int[] f = thumb(b);
@@ -1610,10 +1614,20 @@ jobs:
                 });
               });
             }
+            void ensure(int id, String pkg, int tries, Runnable go, Runnable fail) {
+              if (showing(pkg)) go.run(); else if (tries <= 0) fail.run(); else later(id, 500, () -> ensure(id, pkg, tries - 1, go, fail));
+            }
             void play(int id, String pkg, String[] steps, int i, Runnable end) {
-              if (i == steps.length || !showing(pkg)) { later(id, 500, end); return; }
+              if (i == steps.length) { later(id, 500, end); return; }
+              ensure(id, pkg, 10, () -> tap(id, pkg, steps, i, end), () -> {
+                why = " (dừng ở thao tác " + (i + 1) + "/" + steps.length + ": app không ở trên màn hình)";
+                end.run();
+              });
+            }
+            void tap(int id, String pkg, String[] steps, int i, Runnable end) {
               String[] v = steps[i].split(",");
-              grab(id, shot -> {
+              // cho >333ms sau lan chup truoc, neu khong Android tu choi chup lien tiep
+              later(id, 350, () -> grab(id, shot -> {
                 int[] before = shot == null ? null : thumb(shot);
                 Path p = new Path();
                 p.moveTo(Float.parseFloat(v[0]), Float.parseFloat(v[1]));
@@ -1623,8 +1637,8 @@ jobs:
                 // buoc cuoi: chuyen ngay sang doc du lieu (cho tai du nam o buoc doc)
                 if (i + 1 == steps.length) { later(id, ms + 300, end); return; }
                 int wait = Math.min(10000, Integer.parseInt(steps[i + 1].split(",")[5]));
-                later(id, ms + 300, () -> settle(id, pkg, before, 500, 2, wait, () -> play(id, pkg, steps, i + 1, end)));
-              });
+                later(id, ms + 300, () -> settle(id, pkg, before, 800, 2, wait, () -> play(id, pkg, steps, i + 1, end)));
+              }));
             }
             android.view.View pad, save;
             void endRecord() {
