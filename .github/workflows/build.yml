@@ -10,7 +10,7 @@ jobs:
         with: {gradle-version: '8.7'}
       - name: Tao ma nguon
         run: |
-          mkdir -p app/src/main/java/vn/botbom app/src/main/res/xml
+          mkdir -p app/src/main/java/vn/botbom app/src/main/res/xml app/src/main/res/drawable
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -24,9 +24,18 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 57; versionName '5.7' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 61; versionName '6.1' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
+          EOF
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="120" android:viewportHeight="120">
+            <path android:fillColor="#050B12" android:pathData="M0,0H120V120H0Z"/>
+            <path android:fillColor="#06121D" android:strokeColor="#38E8FF" android:strokeWidth="3" android:pathData="M60,12L100,35L100,85L60,108L20,85L20,35Z"/>
+            <path android:fillColor="#38E8FF" android:pathData="M60,34C60,34 43,57 43,69A17,17 0 0,0 77,69C77,57 60,34 60,34Z"/>
+            <path android:strokeColor="#06121D" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M53,71A7,7 0 0,0 60,78"/>
+            <path android:strokeColor="#7DF3FF" android:strokeWidth="2" android:pathData="M60,2L60,10M60,110L60,118M2,60L10,60M110,60L118,60"/>
+          </vector>
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -35,7 +44,7 @@ jobs:
               <action android:name="android.intent.action.MAIN"/>
               <category android:name="android.intent.category.LAUNCHER"/>
             </intent></queries>
-            <application android:label="Bot Bơm" android:theme="@android:style/Theme.DeviceDefault.Light">
+            <application android:label="Bot Bơm" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.Light">
               <activity android:name=".Main" android:exported="true" android:launchMode="singleTask">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
@@ -72,11 +81,20 @@ jobs:
             JSONArray groups;
             List<Runnable> savers = new ArrayList<>();
             ScrollView scroll;
+            boolean space() { return getSharedPreferences("bot", 0).getInt("skin", 1) == 1; }
+            void skin(Button x) {
+              if (!space()) return;
+              android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+              d.setColor(0xFF0F2A3A); d.setStroke(3, 0xFF38E8FF); d.setCornerRadius(4);
+              x.setBackground(d); x.setTextColor(0xFF38E8FF); x.setAllCaps(true); x.setLetterSpacing(.06f);
+              x.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+            }
             public void onCreate(Bundle b) {
+              setTheme(space() ? android.R.style.Theme_DeviceDefault : android.R.style.Theme_DeviceDefault_Light);
               super.onCreate(b);
               load();
               render();
-              if (!getIntent().hasExtra("cards") && complete() && (Reader.self == null || !Reader.self.running)) {
+              if (b == null && !getIntent().hasExtra("cards") && complete() && (Reader.self == null || !Reader.self.running)) {
                 prefs().edit().putBoolean("auto", true).apply();
                 if (Reader.self != null) { Reader.self.start(15000); toast("Tự chạy sau 15 giây. Bấm Dừng để chỉnh."); }
               }
@@ -123,6 +141,18 @@ jobs:
               for (Runnable r : savers) r.run();
               prefs().edit().putString("groups", groups.toString()).apply();
             }
+            // Sua lien ket xong: doc lai nguon va dieu khien thiet bi dich ngay, khong cho chu ky ke tiep
+            void applyNow(JSONObject g) {
+              if (Reader.self == null || !prefs().getBoolean("auto", false) || !g.optBoolean("active", true) || !complete()) return;
+              prefs().edit().remove("due:" + g.optString("gid")).putLong("ok:" + g.optString("gid"), System.currentTimeMillis()).apply();
+              JSONArray rs = g.optJSONArray("rules");
+              for (int k = 0; k < rs.length(); k++) {
+                String key = rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev");
+                prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).apply();
+              }
+              Reader.self.start(0);
+              toast("Đã áp dụng liên kết, đang cập nhật thiết bị ngay");
+            }
             boolean complete() {
               for (int i = 0; i < groups.length(); i++) {
                 JSONObject g = groups.optJSONObject(i);
@@ -149,6 +179,22 @@ jobs:
               LinearLayout box = new LinearLayout(this);
               box.setOrientation(LinearLayout.VERTICAL);
               box.setPadding(30, 90, 30, 30);
+              if (space()) {
+                TextView head = new TextView(this);
+                head.setText("BOT BƠM");
+                head.setTextSize(28); head.setTextColor(0xFFFFFFFF); head.setLetterSpacing(.2f);
+                head.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+                box.addView(head);
+                TextView sub = new TextView(this);
+                sub.setText("PUMP CONTROL CORE  //  TRẠM ĐIỀU KHIỂN");
+                sub.setTextSize(11); sub.setTextColor(0xFF38E8FF); sub.setLetterSpacing(.12f);
+                sub.setTypeface(android.graphics.Typeface.MONOSPACE);
+                box.addView(sub);
+              }
+              button(box, "Giao diện: " + (space() ? "PHI THUYỀN" : "CỔ ĐIỂN"), () -> {
+                prefs().edit().putInt("skin", space() ? 0 : 1).apply();
+                recreate();
+              });
               text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + summary() + (prefs().getString("result", "").startsWith("Lỗi") ? "\n" + prefs().getString("result", "") : ""));
               button(box, "Bật quyền Trợ năng", () -> new AlertDialog.Builder(this).setTitle("Bật quyền Trợ năng")
                   .setMessage("Nếu bị chặn: Cài đặt → Ứng dụng → Bot Bơm → ⋮ → Cho phép cài đặt bị hạn chế, rồi quay lại bật Trợ năng.")
@@ -185,6 +231,7 @@ jobs:
               for (int i = 0; i < groups.length(); i++) group(box, i);
               int y = scroll == null ? 0 : scroll.getScrollY();
               scroll = new ScrollView(this);
+              if (space()) scroll.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0xFF0C2A3D, 0xFF050B12}));
               scroll.addView(box);
               setContentView(scroll);
               scroll.post(() -> scroll.scrollTo(0, y));
@@ -207,6 +254,19 @@ jobs:
               board(box, g);
               TableLayout cyc = table(box);
               cell(cyc, "Chu kỳ quét (phút)", g, "every", 5);
+              TableRow cutRow = new TableRow(this);
+              TextView cutLabel = new TextView(this);
+              cutLabel.setText("Hẹn giờ ngắt tự động (phút, trống = không ngắt)");
+              cutRow.addView(cutLabel);
+              EditText cutBox = new EditText(this);
+              cutBox.setInputType(2);
+              cutBox.setMinEms(6);
+              cutBox.setText(g.has("cut") ? (g.optInt("cut") > 0 ? String.valueOf(g.optInt("cut")) : "") : "10");
+              cutRow.addView(cutBox);
+              cyc.addView(cutRow);
+              savers.add(() -> {
+                try { put(g, "cut", Math.max(0, Integer.parseInt(cutBox.getText().toString().trim()))); } catch (NumberFormatException x) { put(g, "cut", 0); }
+              });
               button(box, "Chọn app nguồn", () -> pick((pkg, app) -> { put(g, "pkg", pkg); put(g, "app", app); }));
                 boolean clock = g.optBoolean("clock");
               button(box, clock ? "✓ Thẻ Thời gian hệ thống (bấm để bỏ)" : "+ Thẻ Thời gian hệ thống", () -> {
@@ -247,7 +307,7 @@ jobs:
                         for (int k = 0; k < 10; k++) new java.io.File(getFilesDir(), "shot_" + src + "_" + k + ".png").delete();
                       }
                       g.remove("pkg"); g.remove("app");
-                      savers.clear(); keep(); if (!complete()) halt(); render();
+                      savers.clear(); keep(); if (!complete()) halt(); render(); applyNow(g);
                     }).setNegativeButton("Hủy", null).show());
               }
                 button(box, "+ Thêm app đích", () -> pick((pkg, app) -> {
@@ -272,7 +332,7 @@ jobs:
                     keep(); t.remove(n);
                     JSONArray rs = g.optJSONArray("rules");
                     for (int k = rs.length() - 1; k >= 0; k--) if (rs.optJSONObject(k).optString("pkg").equals(pkg)) rs.remove(k);
-                    savers.clear(); keep(); if (!complete()) halt(); render();
+                    savers.clear(); keep(); if (!complete()) halt(); render(); applyNow(g);
                   });
                 }
               diagram(box, g);
@@ -292,7 +352,7 @@ jobs:
                 if (err != null) { put(g, "active", before); toast(err); return; }
                 keep();
                 prefs().edit().putBoolean("auto", true).apply();
-                prefs().edit().remove("due:" + g.optString("gid")).apply();
+                prefs().edit().remove("due:" + g.optString("gid")).putLong("ok:" + g.optString("gid"), System.currentTimeMillis()).apply();
                 JSONArray rs = g.optJSONArray("rules");
                 for (int k = 0; k < rs.length(); k++)
                   {
@@ -368,10 +428,7 @@ jobs:
               }
             }
             void tick(TextView v) {
-              Calendar now = Calendar.getInstance();
-              int day = now.get(Calendar.DAY_OF_WEEK);
-                v.setText(Reader.hhmm(now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)) + "\n" + (day == 1 ? "Chủ nhật" : "Thứ " + day)
-                    + "\n" + new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).format(now.getTime()));
+              v.setText(Reader.clockText(Calendar.getInstance()));
               v.postDelayed(() -> { if (v.isAttachedToWindow()) tick(v); }, 5000);
             }
             void line(TableLayout tb, String a, String b, String c) {
@@ -487,18 +544,25 @@ jobs:
                       c.drawLine(x, row[0], x + wide, row[0], pen);
                       float mid = (row[0] + row[1]) / 2;
                                   android.graphics.Bitmap bmp = icons.containsKey(key) ? Reader.picture(prefs(), icons.get(key)) : null;
-                                  if (bmp == null) c.drawText(fit(pen, labels.get(key), wide - 10 * dp), x + 5 * dp, mid + 4 * dp, pen);
+                                  if (key.equals("s:" + Reader.CLOCK)) {
+                        String[] two = Reader.clockText(Calendar.getInstance()).split("\n");
+                        pen.setTextSize(14 * dp);
+                        c.drawText(two[0], x + 5 * dp, mid - 1 * dp, pen);
+                        pen.setTextSize(11 * dp);
+                        c.drawText(two[1], x + 5 * dp, mid + 13 * dp, pen);
+                        postInvalidateDelayed(15000);
+                      } else if (bmp == null) c.drawText(fit(pen, labels.get(key), wide - 10 * dp), x + 5 * dp, mid + 4 * dp, pen);
                                   else c.drawBitmap(bmp, null, new android.graphics.RectF(x + 5 * dp, mid - 13 * dp, x + 31 * dp, mid + 13 * dp), null);
                     }
                     pen.setStyle(android.graphics.Paint.Style.FILL);
-                    pen.setColor(0xFF1565C0);
-                    c.drawRect(x, top, x + wide, top + 24 * dp, pen);
+                    pen.setColor(space() ? 0xFF0E3A50 : 0xFF1565C0);
+                        c.drawRect(x, top, x + wide, top + 24 * dp, pen);
                     pen.setColor(0xFFFFFFFF);
                     c.drawText(fit(pen, titles.get(f.getKey()), wide - 10 * dp), x + 5 * dp, top + 16 * dp, pen);
                     pen.setStyle(android.graphics.Paint.Style.STROKE);
                     pen.setStrokeWidth(1.5f * dp);
-                    pen.setColor(0xFF1565C0);
-                    c.drawRect(x, top, x + wide, f.getValue()[1], pen);
+                    pen.setColor(space() ? 0xFF38E8FF : 0xFF1565C0);
+                        c.drawRect(x, top, x + wide, f.getValue()[1], pen);
                   }
                   wires.clear();
                   Map<String, Integer> used = new HashMap<>();
@@ -551,7 +615,7 @@ jobs:
                     else {
                       keep();
                       if (i == 2) r.remove("and"); else rules.remove(k);
-                      keep(); if (!complete()) halt(); render();
+                      keep(); if (!complete()) halt(); render(); applyNow(g);
                     }
                   }).show();
             }
@@ -570,7 +634,7 @@ jobs:
                 if (and == null) and = new JSONArray();
                 and.put(e);
                 put(r, "and", and);
-                keep(); render();
+                keep(); render(); applyNow(g);
               }, () -> {});
             }
             static String title(JSONObject c) {
@@ -812,20 +876,22 @@ jobs:
             }
             void header(LinearLayout box, int i, JSONObject g) {
               android.view.View gap = new android.view.View(this);
-              gap.setBackgroundColor(0xFF90A4AE);
+              gap.setBackgroundColor(space() ? 0xFF1F5468 : 0xFF90A4AE);
               LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 8);
               lp.setMargins(0, 60, 0, 0);
               box.addView(gap, lp);
               TextView t = new TextView(this);
               t.setText("NHÓM " + (i + 1) + (g.optBoolean("active", true) ? " (đang chọn chạy)" : " (đã dừng)"));
               t.setTextSize(20);
-              t.setTextColor(0xFFFFFFFF);
-              t.setBackgroundColor(0xFF1565C0);
+              t.setTextColor(space() ? 0xFF38E8FF : 0xFFFFFFFF);
+              if (space()) t.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+              t.setBackgroundColor(space() ? 0xFF0E3A50 : 0xFF1565C0);
               t.setPadding(24, 24, 24, 24);
               box.addView(t);
             }
             Button half(LinearLayout row, String label, Runnable r) {
               Button x = new Button(this);
+              skin(x);
               x.setText(label);
               x.setOnClickListener(v -> r.run());
               row.addView(x, new LinearLayout.LayoutParams(0, -2, 1));
@@ -1164,7 +1230,7 @@ jobs:
                   } catch (JSONException x) {}
                 }
                 if (first) { toast("Chưa chọn thẻ đích, liên kết không được lưu"); return; }
-                keep(); render();
+                keep(); render(); applyNow(g);
               }, () -> {});
             }
             // "21:30" hoac "21h30" thanh so phut, -1 neu sai
@@ -1193,10 +1259,12 @@ jobs:
               TextView t = new TextView(this);
               t.setText(s);
               t.setTextSize(16);
+              if (space()) t.setTextColor(0xFFD8F6FF);
               box.addView(t);
             }
             void button(LinearLayout box, String label, Runnable r) {
               Button x = new Button(this);
+              skin(x);
               x.setText(label);
               x.setOnClickListener(v -> r.run());
               box.addView(x);
@@ -1248,7 +1316,9 @@ jobs:
             final Handler h = new Handler(Looper.getMainLooper());
             int run = 0;
             PowerManager.WakeLock cpu, screen;
-            boolean wasOff, running, resume;
+            boolean wasOff, running, resume, busy;
+            long busySince;
+            List<Map.Entry<String, int[]>> cutNow;
             int failSrc, failSw;
             final Set<Integer> todo = new HashSet<>();
             String front;
@@ -1276,18 +1346,64 @@ jobs:
               cpu.acquire();
               int id = run;
               later(id, delay, () -> wake(id));
+              later(id, 60000, () -> watch(id));
             }
             @SuppressWarnings("deprecation")
             void wake(int id) {
               plan();
-              if (todo.isEmpty() && timeWants().isEmpty()) { later(id, waitMs(), () -> wake(id)); return; }
+              boolean cutting = cutNow != null;
+              if (!cutting && todo.isEmpty() && timeWants().isEmpty()) { later(id, waitMs(), () -> wake(id)); return; }
               AccessibilityNodeInfo top = getRootInActiveWindow();
               front = top == null ? null : String.valueOf(top.getPackageName());
               PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
               wasOff = !pm.isInteractive();
               screen = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "bot:screen");
               screen.acquire(15 * 60000);
-              later(id, 2000, () -> cycle(id));
+              busy = true;
+              busySince = System.currentTimeMillis();
+              later(id, 2000, () -> { if (cutting) runCut(id); else cycle(id); });
+            }
+            // So phut khong doc duoc nguon thi tu tat thiet bi (0 = khong ngat); toi thieu hon chu ky 3 phut
+            static int cutMinutes(org.json.JSONObject o) {
+              int c = o.has("cut") ? o.optInt("cut") : 10;
+              return c <= 0 ? 0 : Math.max(c, o.optInt("every", 5) + 3);
+            }
+            // Moi phut kiem tra: nhom nao qua han chua doc duoc nguon thi tat cac thiet bi dang bat
+            void watch(int id) {
+              later(id, 60000, () -> watch(id));
+              long now = System.currentTimeMillis();
+              if (cutNow != null || (busy && now - busySince < 10 * 60000L)) return;
+              org.json.JSONArray g = saved();
+              Map<String, int[]> want = new LinkedHashMap<>();
+              for (int i = 0; i < g.length(); i++) {
+                org.json.JSONObject o = g.optJSONObject(i);
+                int cut = cutMinutes(o);
+                if (!usable(o) || cut <= 0) continue;
+                String gid = o.optString("gid", "i" + i);
+                long ok = prefs().getLong("ok:" + gid, 0);
+                if (ok == 0) { prefs().edit().putLong("ok:" + gid, now).apply(); continue; }
+                if (now - ok < cut * 60000L || now - prefs().getLong("cutAt:" + gid, 0) < 120000) continue;
+                org.json.JSONArray r = o.optJSONArray("rules");
+                boolean added = false;
+                for (int j = 0; j < r.length(); j++) {
+                  org.json.JSONObject x = r.optJSONObject(j);
+                  String k = x.optString("pkg") + "|" + x.optString("dev");
+                  if (timeOnly(x) || !(prefs().getInt("seen:" + k, -1) == 1 || prefs().getBoolean("mine:" + k, false))) continue;
+                  want.put(k, new int[] {2, o.optInt("delay", 10), x.optInt("dpage")});
+                  added = true;
+                }
+                if (added) prefs().edit().putLong("cutAt:" + gid, now).putString("status:" + gid, "⚠ Quá " + cut + " phút không đọc được nguồn, đang tự tắt thiết bị").apply();
+              }
+              if (want.isEmpty()) return;
+              cutNow = new ArrayList<>(want.entrySet());
+              start(0);
+            }
+            void runCut(int id) {
+              List<Map.Entry<String, int[]>> order = cutNow;
+              cutNow = null;
+              openPkg = null;
+              prefs().edit().putString("result", "Đang tự tắt thiết bị (không đọc được nguồn)").apply();
+              act(id, order, 0, new StringBuilder("\nTự ngắt: quá hạn không đọc được nguồn"), 360 * 60000L);
             }
             org.json.JSONArray saved() {
               try { return new org.json.JSONArray(prefs().getString("groups", "[]")); }
@@ -2231,6 +2347,12 @@ jobs:
                 for (int d = 2; d <= 8; d++) if ((days & (1 << (d == 8 ? 1 : d))) != 0) b.append(b.length() > 2 ? "," : "").append(d == 8 ? "CN" : "T" + d);
                 return b.append(')').toString();
               }
+              // Dong tren: gio, dong duoi: thu (T2..T7, CN), ngay
+              static String clockText(Calendar now) {
+                int day = now.get(Calendar.DAY_OF_WEEK);
+                return hhmm(now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)) + "\n" + (day == 1 ? "CN" : "T" + day)
+                    + ", " + new java.text.SimpleDateFormat("dd/MM/yy", Locale.ROOT).format(now.getTime());
+              }
               static String hhmm(int m) { return String.format(Locale.ROOT, "%02d:%02d", m / 60, m % 60); }
               static String term(org.json.JSONObject r) {
                 String o = r.optString("op");
@@ -2422,8 +2544,8 @@ jobs:
                     if (!Double.isNaN(v) && !r.optString("src").equals(CLOCK)) any = true;
                     if (log.indexOf(" " + r.optString("src") + "=", mark) < 0) log.append(' ').append(r.optString("src")).append('=').append(Double.isNaN(v) ? "không đọc được" + why : r.optString("src").equals(CLOCK) ? hhmm((int) v) : !r.optString("op").endsWith("=") ? (v == 1 ? "đúng" : "sai") : v + r.optString("unit")).append(';');
                   }
-                  if (any || (first != null && hasTime(first))) failSrc = 0;
-                  else if (++failSrc == 2) ask = pkg;
+                  if (any || (first != null && hasTime(first))) { failSrc = 0; prefs().edit().putLong("ok:" + o.optString("gid", "i" + i), System.currentTimeMillis()).apply(); }
+                  else { next = Math.min(next, 1); if (++failSrc == 2) ask = pkg; }
                   for (Map.Entry<String, List<org.json.JSONObject>> dv : devs.entrySet()) {
                     String k = dv.getKey();
                     boolean timed = false;
@@ -2637,6 +2759,7 @@ jobs:
               prefs().edit().putBoolean("mine:" + k, false).apply();
             }
             void finish(int id, String s, long wait) {
+              busy = false;
               String at = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
               prefs().edit().putString("result", at + s).apply();
               if (ask != null) {
