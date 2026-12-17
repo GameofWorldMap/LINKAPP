@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 66; versionName '6.6' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 68; versionName '6.8' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -1000,12 +1000,39 @@ jobs:
             JSONArray cards(String pkg) { return array("cards:" + pkg); }
             void setup(String pkg) {
               new AlertDialog.Builder(this).setTitle("Lấy thẻ thông tin")
-                  .setMessage("Bước 1: bấm Lấy thẻ, thao tác đến màn hình có thông tin rồi bấm LƯU.\n\nBước 2: trên ảnh chụp, chạm vào từng thẻ cần lấy (mỗi chạm một số). Bấm Cuộn để lấy tiếp, bấm Xong để sửa tên.")
+                  .setMessage("Thẻ đã lưu được giữ lại, chỉ cần chạm thêm thẻ mới.\n\nBước 1: bấm Lấy thẻ, thao tác đến màn hình có thông tin rồi bấm LƯU.\n\nBước 2: trên ảnh chụp, chạm vào từng thẻ cần lấy (mỗi chạm một số). Bấm Cuộn để lấy tiếp, bấm Xong để sửa tên.")
                   .setPositiveButton("Lấy thẻ", (a, b) -> { if (Reader.self != null) Reader.self.record(pkg); else toast("Bật quyền Trợ năng trước"); })
                   .setNegativeButton("Sửa thẻ đã lưu", (a, b) -> {
                     if (Reader.self == null || !Reader.self.reedit(pkg)) edit(pkg, "cards:");
                   })
-                  .setNeutralButton("Đóng", null).show();
+                  .setNeutralButton("− Xóa tất cả thẻ", (a, b) -> new AlertDialog.Builder(this).setTitle("Xóa tất cả thẻ của app này?")
+                      .setMessage("Các liên kết dùng những thẻ này cũng bị xóa. Sau đó bạn lấy thẻ lại từ đầu.")
+                      .setPositiveButton("Xóa", (c, d) -> wipeCards(pkg)).setNegativeButton("Hủy", null).show()).show();
+            }
+            void wipeCards(String pkg) {
+              keep();
+              Set<String> names = new HashSet<>();
+              JSONArray mine = cards(pkg);
+              for (int k = 0; k < mine.length(); k++) names.add(mine.optJSONObject(k).optString("name"));
+              for (int i = 0; i < groups.length(); i++) {
+                JSONObject o = groups.optJSONObject(i);
+                JSONArray rs = o.optJSONArray("rules");
+                if (rs == null) continue;
+                boolean source = o.optString("pkg").equals(pkg);
+                for (int k = rs.length() - 1; k >= 0; k--) {
+                  JSONObject r = rs.optJSONObject(k);
+                  if ((source && names.contains(r.optString("src"))) || (r.optString("pkg").equals(pkg) && names.contains(r.optString("dev")))) { rs.remove(k); continue; }
+                  JSONArray and = r.optJSONArray("and"), left = new JSONArray();
+                  for (int m = 0; source && and != null && m < and.length(); m++) if (!names.contains(and.optJSONObject(m).optString("src"))) left.put(and.optJSONObject(m));
+                  if (source && and != null) { if (left.length() == 0) r.remove("and"); else put(r, "and", left); }
+                }
+              }
+              SharedPreferences.Editor ed = prefs().edit().remove("cards:" + pkg).remove("found:" + pkg).remove("replace:" + pkg);
+              for (String n : names) ed.remove("tap:" + pkg + "|" + n).remove("seen:" + pkg + "|" + n);
+              ed.apply();
+              for (int k = 0; k < 20; k++) new java.io.File(getFilesDir(), "shot_" + pkg + "_" + k + ".png").delete();
+              savers.clear(); keep(); if (!complete()) halt(); render();
+              toast("Đã xóa tất cả thẻ, hãy lấy thẻ lại");
             }
             EditText input(LinearLayout v, String hint, String value) {
               EditText e = new EditText(this);
@@ -1533,6 +1560,20 @@ jobs:
               return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
                   .toLowerCase(Locale.ROOT).replace('đ', 'd');
             }
+            // Co nut/vung bam duoc ngay toa do can bam chua (khong doc duoc cay giao dien thi coi nhu co)
+            boolean clickableAt(int x, int y) {
+              AccessibilityNodeInfo root = getRootInActiveWindow();
+              if (root == null) return false;
+              return root.getChildCount() == 0 || hitAt(root, x, y, 0);
+            }
+            boolean hitAt(AccessibilityNodeInfo n, int x, int y, int depth) {
+              if (n == null || depth > 40) return false;
+              Rect r = new Rect();
+              n.getBoundsInScreen(r);
+              if (n.isClickable() && n.isVisibleToUser() && r.contains(x, y)) return true;
+              for (int i = 0; i < n.getChildCount(); i++) if (hitAt(n.getChild(i), x, y, depth + 1)) return true;
+              return false;
+            }
             boolean alive(String pkg, long spent) {
               AccessibilityNodeInfo root = getRootInActiveWindow();
               return root != null && pkg.contentEquals(String.valueOf(root.getPackageName())) && (root.getChildCount() > 0 || spent > 3000);
@@ -1586,11 +1627,11 @@ jobs:
               startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
               String steps = prefs().getString("steps:" + pkg, "");
               java.util.function.Predicate<List<Text.Line>> ready = l -> loaded(pkg, l);
-              Runnable read = () -> until(id, pkg, ready, 9000, lines -> {
+              Runnable read = () -> until(id, pkg, ready, 15000, lines -> {
                 if (lines == null && why.isEmpty()) why = " (app không ở trên màn hình)";
                 next.accept(lines);
               });
-              if (!steps.isEmpty()) settle(id, pkg, null, 2500, 3, 8000, () -> play(id, pkg, steps.split(";"), 0, read));
+              if (!steps.isEmpty()) settle(id, pkg, null, null, 6000, 4, 25000, () -> play(id, pkg, steps.split(";"), 0, read));
               else if (!refresh) read.run();
               else until(id, pkg, ready, 7000, first -> {
                 if (showing(pkg)) {
@@ -1764,7 +1805,7 @@ jobs:
               }));
             }
             // Cac buoc dan duong chi so sanh anh thu nho (khong OCR): doi man hinh doi roi on dinh moi bam tiep
-            static class Watch { int[] base, last; int calm; boolean changed; long t0 = System.currentTimeMillis(); }
+            static class Watch { int[] base, last, at; int calm; boolean changed; long t0 = System.currentTimeMillis(); }
             static int[] thumb(Bitmap b) {
               int top = b.getHeight() * 8 / 100, rest = b.getHeight() * 86 / 100;
               Bitmap small = Bitmap.createScaledBitmap(Bitmap.createBitmap(b, 0, top, b.getWidth(), rest), 36, 64, true);
@@ -1778,8 +1819,9 @@ jobs:
               return n / (double) a.length;
             }
             // base: anh truoc khi bam (null = chup ngay bay gio). floor: toi thieu; calm: so lan lien tiep khong doi; max: toi da
-            void settle(int id, String pkg, int[] base, int floor, int calm, int max, Runnable next) {
+            void settle(int id, String pkg, int[] base, int[] at, int floor, int calm, int max, Runnable next) {
               Watch w = new Watch();
+              w.at = at;
               if (base != null) { w.base = base; w.last = base; look(id, pkg, w, floor, calm, max, next); return; }
               grab(id, b -> { w.base = b == null ? null : thumb(b); w.last = w.base; look(id, pkg, w, floor, calm, max, next); });
             }
@@ -1795,7 +1837,8 @@ jobs:
                   w.calm = w.last != null && moved(f, w.last) < .004 ? w.calm + 1 : 0;
                   w.last = f;
                   // man hinh da doi roi dung yen; neu khong doi thi cho it nhat 2 giay (bam khong chuyen trang)
-                  if (w.calm >= calm && spent >= floor && (w.changed || spent >= 2000)) next.run(); else look(id, pkg, w, floor, calm, max, next);
+                  boolean button = w.at == null || clickableAt(w.at[0], w.at[1]) || spent >= 4000;
+                  if (w.calm >= calm && spent >= floor && (w.changed || spent >= (calm <= 1 ? 1000 : 2000)) && button) next.run(); else look(id, pkg, w, floor, calm, max, next);
                 });
               });
             }
@@ -1821,8 +1864,9 @@ jobs:
                 gesture(p, ms);
                 // buoc cuoi: chuyen ngay sang doc du lieu (cho tai du nam o buoc doc)
                 if (i + 1 == steps.length) { later(id, ms + 300, end); return; }
-                int wait = Math.min(10000, Integer.parseInt(steps[i + 1].split(",")[5]));
-                later(id, ms + 300, () -> settle(id, pkg, before, 800, 2, wait, () -> play(id, pkg, steps, i + 1, end)));
+                String[] nx = steps[i + 1].split(",");
+                int[] at = {(int) Float.parseFloat(nx[0]), (int) Float.parseFloat(nx[1])};
+                later(id, ms + 300, () -> settle(id, pkg, before, at, 300, 1, 15000, () -> play(id, pkg, steps, i + 1, end)));
               }));
             }
             android.view.View pad, save;
@@ -1892,7 +1936,7 @@ jobs:
               done.setOnClickListener(v -> {
                 prefs().edit().putString("steps:" + pkg, out.toString()).putString("result", "Đã lưu " + count[0] + " thao tác").apply();
                 endRecord();
-                h.postDelayed(() -> snap(pkg, 0, new ArrayList<>()), 800);
+                h.postDelayed(() -> snap(pkg, 0, existing(pkg)), 800);
               });
               save = done;
               wm.addView(pad, lp);
@@ -1906,7 +1950,13 @@ jobs:
             android.view.View shotView;
             Bitmap lastShot;
             // Chup man hinh, hien anh de cham chon the (khong kich hoat nut cua app)
-            boolean again;
+            boolean again, keepOld;
+            // The da luu duoc dua san len anh chup moi, nguoi dung chi can cham them the moi
+            List<org.json.JSONObject> existing(String pkg) {
+              keepOld = true;
+              try { return new ArrayList<>(grouped(new org.json.JSONArray(prefs().getString("cards:" + pkg, "[]")))); }
+              catch (org.json.JSONException e) { return new ArrayList<>(); }
+            }
             java.io.File shotFile(String pkg, int page) { return new java.io.File(getFilesDir(), "shot_" + pkg + "_" + page + ".png"); }
             // Sua the: mo lai anh da chup voi cac khung va so thu tu cu
             boolean reedit(String pkg) {
@@ -1998,7 +2048,8 @@ jobs:
             }
             void done(String pkg, List<org.json.JSONObject> picked) {
               endRecord();
-              prefs().edit().putString("found:" + pkg, new org.json.JSONArray(picked).toString()).putBoolean("replace:" + pkg, again).apply();
+              prefs().edit().putString("found:" + pkg, new org.json.JSONArray(picked).toString()).putBoolean("replace:" + pkg, again || keepOld).apply();
+              keepOld = false;
               startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("cards", pkg));
             }
             @SuppressWarnings("ClickableViewAccessibility")
