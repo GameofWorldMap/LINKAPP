@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 65; versionName '6.5' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 66; versionName '6.6' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -263,15 +263,7 @@ jobs:
               JSONArray t = g.optJSONArray("targets");
               header(box, i, g);
               text(box, "Nguồn: " + g.optString("app", "chưa chọn"));
-              text(box, "🕒 " + prefs().getString("status:" + g.optString("gid"), "Chưa cập nhật"));
-              // Ket qua thao tac cua cac thiet bi thuoc nhom nay
-              Set<String> notes = new LinkedHashSet<>();
-              JSONArray own = g.optJSONArray("rules");
-              for (String row : prefs().getString("result", "").split("\n"))
-                for (int k = 0; k < own.length(); k++)
-                  if (row.startsWith(own.optJSONObject(k).optString("dev") + ": ")) notes.add(row);
-              if (!notes.isEmpty()) text(box, String.join("\n", notes));
-              board(box, g);
+              button(box, "Xem trạng thái Nhóm " + (i + 1), () -> showStatus(g, i));
               TableLayout cyc = table(box);
               cell(cyc, "Chu kỳ quét (phút)", g, "every", 5);
               TableRow cutRow = new TableRow(this);
@@ -404,6 +396,22 @@ jobs:
               else paint(stopBtn, "■ ĐÃ DỪNG", 0xFFC62828);
             }
             // Bang the: gia tri moi nhat va lien ket den thao tac
+            // Tat ca trang thai cua nhom: dong cap nhat, ket qua thao tac va bang du lieu
+            void showStatus(JSONObject g, int i) {
+              LinearLayout v = column();
+              v.setPadding(24, 10, 24, 0);
+              text(v, "🕒 " + prefs().getString("status:" + g.optString("gid"), "Chưa cập nhật"));
+              Set<String> notes = new LinkedHashSet<>();
+              JSONArray own = g.optJSONArray("rules");
+              for (String row : prefs().getString("result", "").split("\n"))
+                for (int k = 0; k < own.length(); k++)
+                  if (row.startsWith(own.optJSONObject(k).optString("dev") + ": ")) notes.add(row);
+              if (!notes.isEmpty()) text(v, String.join("\n", notes));
+              board(v, g);
+              ScrollView sv = new ScrollView(this);
+              sv.addView(v);
+              new AlertDialog.Builder(this).setTitle("Trạng thái Nhóm " + (i + 1)).setView(sv).setPositiveButton("Đóng", null).show();
+            }
             void board(LinearLayout box, JSONObject g) {
               String pkg = g.optString("pkg");
               JSONObject vals;
@@ -411,6 +419,7 @@ jobs:
               catch (JSONException e) { vals = new JSONObject(); }
               TableLayout tb = new TableLayout(this);
               tb.setColumnShrinkable(0, true);
+              tb.setColumnShrinkable(1, true);
               tb.setColumnShrinkable(2, true);
               tb.setColumnStretchable(2, true);
               box.addView(tb);
@@ -441,7 +450,7 @@ jobs:
                       t.optJSONObject(j).optString("app"));
                   if (seen == 1) {
                     android.view.View row = tb.getChildAt(tb.getChildCount() - 1);
-                    row.setBackgroundColor(0xFFA5D6A7);
+                    for (int k = 0; k < ((TableRow) row).getChildCount(); k++) cellBg((TextView) ((TableRow) row).getChildAt(k), space() ? 0xFF14573A : 0xFFA5D6A7);
                     blink(row);
                   }
                 }
@@ -451,14 +460,27 @@ jobs:
               v.setText(Reader.clockText(Calendar.getInstance()));
               v.postDelayed(() -> { if (v.isAttachedToWindow()) tick(v); }, 5000);
             }
+            void cellBg(TextView v, int fill) {
+              android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+              d.setColor(fill);
+              d.setStroke(2, space() ? 0xFF2B7A99 : 0xFF90A4AE);
+              v.setBackground(d);
+            }
+            // Bang co vien: dong tieu de dam, o nao cung co khung
             void line(TableLayout tb, String a, String b, String c) {
               TableRow row = new TableRow(this);
+              boolean head = a.equals("THẺ");
               for (String x : new String[] {a, b, c}) {
                 TextView v = new TextView(this);
                 v.setText(x);
-                v.setPadding(6, 10, 14, 10);
+                v.setPadding(14, 12, 14, 12);
+                v.setTextSize(14);
+                if (head) v.setTypeface(null, android.graphics.Typeface.BOLD);
+                cellBg(v, head ? (space() ? 0xFF0E3A50 : 0xFFCFD8DC) : 0x00000000);
                 row.addView(v);
               }
+              tb.addView(row);
+            }
               tb.addView(row);
             }
             String cond(JSONObject r, boolean full) {
