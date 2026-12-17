@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 64; versionName '6.4' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 65; versionName '6.5' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -494,7 +494,9 @@ jobs:
             void diagram(LinearLayout box, JSONObject g) {
               JSONArray rules = g.optJSONArray("rules"), t = g.optJSONArray("targets"), a = sources(g);
               List<Map<String, List<String>>> sides = Arrays.asList(new LinkedHashMap<String, List<String>>(), new LinkedHashMap<String, List<String>>());
-              Map<String, String> titles = new HashMap<>(), labels = new HashMap<>();
+              Map<String, String> titles = new HashMap<>(), labels = new HashMap<>(), shown = new HashMap<>();
+              JSONObject vals;
+              try { vals = new JSONObject(prefs().getString("vals:" + g.optString("gid"), "{}")); } catch (JSONException bad) { vals = new JSONObject(); }
               for (int i = 0; i < a.length(); i++) node(sides.get(0), titles, labels, a, "s:", a.optJSONObject(i).optString("name"));
               for (int j = 0; j < t.length(); j++) {
                 String pkg = t.optJSONObject(j).optString("pkg");
@@ -528,7 +530,9 @@ jobs:
                   float top = y;
                   y += 24 * dp;
                   for (String key : card.getValue()) {
-                    float h = Math.max(34, load.getOrDefault(key, 0) * 16 + 8) * dp;
+                    if (key.startsWith("s:")) { String v0 = vals.optString(key.substring(2), ""); if (!v0.isEmpty()) shown.put(key, v0.equals("không đọc được") ? "—" : v0); }
+                    else shown.put(key, prefs().getInt("seen:" + key, -1) == 1 ? "BẬT" : prefs().getInt("seen:" + key, -1) == 0 ? "TẮT" : "—");
+                    float h = Math.max(shown.containsKey(key) && key.startsWith("s:") ? 40 : 34, load.getOrDefault(key, 0) * 16 + 8) * dp;
                     rows.put(key, new float[] {y, y + h});
                     y += h;
                   }
@@ -571,6 +575,26 @@ jobs:
                         pen.setTextSize(11 * dp);
                         c.drawText(two[1], x + 5 * dp, mid + 13 * dp, pen);
                         postInvalidateDelayed(15000);
+                      } else if (bmp == null && shown.containsKey(key)) {
+                        boolean sourceRow = key.startsWith("s:");
+                        if (sourceRow) {
+                          pen.setTextSize(10 * dp);
+                          pen.setColor(space() ? 0xFF8FB3C4 : 0xFF666666);
+                          c.drawText(fit(pen, labels.get(key), wide - 10 * dp), x + 5 * dp, mid - 3 * dp, pen);
+                          pen.setTextSize(14 * dp); pen.setFakeBoldText(true);
+                          pen.setColor(space() ? 0xFF38E8FF : 0xFF1565C0);
+                          c.drawText(fit(pen, shown.get(key), wide - 10 * dp), x + 5 * dp, mid + 14 * dp, pen);
+                        } else {
+                          String st = shown.get(key);
+                          pen.setTextSize(11 * dp);
+                          pen.setColor(space() ? 0xFFB8D8E6 : 0xFF888888);
+                          String lab = fit(pen, labels.get(key), wide - 52 * dp);
+                          c.drawText(lab, x + 5 * dp, mid + 4 * dp, pen);
+                          pen.setFakeBoldText(true);
+                          pen.setColor(st.equals("BẬT") ? (space() ? 0xFF3DFFA0 : 0xFF2E7D32) : st.equals("TẮT") ? (space() ? 0xFFFF6B7A : 0xFFC62828) : 0xFF8FB3C4);
+                          c.drawText(st, x + 8 * dp + pen.measureText(lab), mid + 4 * dp, pen);
+                        }
+                        pen.setFakeBoldText(false); pen.setTextSize(11 * dp);
                       } else if (bmp == null) c.drawText(fit(pen, labels.get(key), wide - 10 * dp), x + 5 * dp, mid + 4 * dp, pen);
                                   else c.drawBitmap(bmp, null, new android.graphics.RectF(x + 5 * dp, mid - 13 * dp, x + 31 * dp, mid + 13 * dp), null);
                     }
@@ -2556,7 +2580,6 @@ jobs:
                   int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
                   long next = o.optInt("every", 5);
                   int mark = log.length();
-                  log.append("\nNhóm ").append(i + 1).append(":");
                   long now = System.currentTimeMillis();
                   String day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date());
                   Map<String, List<org.json.JSONObject>> devs = new LinkedHashMap<>();
@@ -2567,7 +2590,7 @@ jobs:
                     devs.computeIfAbsent(r.optString("pkg") + "|" + r.optString("dev"), x -> new ArrayList<>()).add(r);
                   double v = value(got, r);
                     if (!Double.isNaN(v) && !r.optString("src").equals(CLOCK)) any = true;
-                    if (log.indexOf(" " + r.optString("src") + "=", mark) < 0) log.append(' ').append(r.optString("src")).append('=').append(Double.isNaN(v) ? "không đọc được" + why : r.optString("src").equals(CLOCK) ? hhmm((int) v) : !r.optString("op").endsWith("=") ? (v == 1 ? "đúng" : "sai") : v + r.optString("unit")).append(';');
+                    if (Double.isNaN(v) && !r.optString("src").equals(CLOCK) && log.indexOf("⚠ " + r.optString("src"), mark) < 0) log.append("\n⚠ ").append(r.optString("src")).append(" không đọc được").append(why);
                   }
                   if (any || (first != null && hasTime(first))) { failSrc = 0; prefs().edit().putLong("ok:" + o.optString("gid", "i" + i), System.currentTimeMillis()).apply(); }
                   else { next = Math.min(next, 1); if (++failSrc == 2) ask = pkg; }
@@ -2607,10 +2630,7 @@ jobs:
                     }
                     // Ghi ro ly do de de kiem tra
               String dn = dv.getValue().get(0).optString("dev");
-              log.append("\n→ ").append(dn).append(": ").append(
-                  w == 1 ? "đủ điều kiện BẬT" : bad && !timed ? "không bật vì có thẻ không đọc được"
-                  : off ? "không bật vì liên kết TẮT đang đạt" : session && w == 0 ? "đang nghỉ giữa lần chạy"
-                  : !hasOn ? "không có liên kết BẬT" : "chưa đạt điều kiện BẬT");
+              log.append("\n").append(w == 1 ? "▶ " : bad && !timed ? "⚠ " : off ? "■ " : session && w == 0 ? "⏸ " : !hasOn ? "– " : "○ ").append(dn);
               prefs().edit().putBoolean("met:" + k, w == 1).apply();
               if (w == 0 && held(k)) w = -1; // dang trong khung gio thi khong tat
               int[] old = want.get(k);
