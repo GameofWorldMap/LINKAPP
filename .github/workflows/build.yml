@@ -481,8 +481,6 @@ jobs:
               }
               tb.addView(row);
             }
-              tb.addView(row);
-            }
             String cond(JSONObject r, boolean full) {
               StringBuilder b = new StringBuilder();
               if (full) b.append(r.optString("src"));
