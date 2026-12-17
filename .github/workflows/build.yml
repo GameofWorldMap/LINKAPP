@@ -24,17 +24,18 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 61; versionName '6.1' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 64; versionName '6.4' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
           cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="120" android:viewportHeight="120">
             <path android:fillColor="#050B12" android:pathData="M0,0H120V120H0Z"/>
-            <path android:fillColor="#06121D" android:strokeColor="#38E8FF" android:strokeWidth="3" android:pathData="M60,12L100,35L100,85L60,108L20,85L20,35Z"/>
-            <path android:fillColor="#38E8FF" android:pathData="M60,34C60,34 43,57 43,69A17,17 0 0,0 77,69C77,57 60,34 60,34Z"/>
-            <path android:strokeColor="#06121D" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M53,71A7,7 0 0,0 60,78"/>
-            <path android:strokeColor="#7DF3FF" android:strokeWidth="2" android:pathData="M60,2L60,10M60,110L60,118M2,60L10,60M110,60L118,60"/>
+            <path android:fillColor="#0A1424" android:strokeColor="#38E8FF" android:strokeWidth="3" android:pathData="M60,10L103,35L103,85L60,110L17,85L17,35Z"/>
+            <path android:strokeColor="#38E8FF" android:strokeAlpha="0.4" android:strokeWidth="1.5" android:pathData="M60,26L31,76L89,76Z"/>
+            <path android:strokeColor="#38E8FF" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M60,47L60,35M48.6,66.3L38.9,71.7M71.4,66.3L81.1,71.7"/>
+            <path android:fillColor="#38E8FF" android:pathData="M51,26a9,9 0 1,0 18,0a9,9 0 1,0 -18,0M22,76a9,9 0 1,0 18,0a9,9 0 1,0 -18,0M80,76a9,9 0 1,0 18,0a9,9 0 1,0 -18,0"/>
+            <path android:fillColor="#8B7CFF" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:pathData="M47,60a13,13 0 1,0 26,0a13,13 0 1,0 -26,0"/>
           </vector>
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -44,7 +45,7 @@ jobs:
               <action android:name="android.intent.action.MAIN"/>
               <category android:name="android.intent.category.LAUNCHER"/>
             </intent></queries>
-            <application android:label="Bot Bơm" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.Light">
+            <application android:label="LINK_APP" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.Light">
               <activity android:name=".Main" android:exported="true" android:launchMode="singleTask">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
@@ -82,16 +83,35 @@ jobs:
             List<Runnable> savers = new ArrayList<>();
             ScrollView scroll;
             boolean space() { return getSharedPreferences("bot", 0).getInt("skin", 1) == 1; }
-            void skin(Button x) {
+            void skin(Button x) { skin(x, null); }
+            // Cap 1 (chinh): to, dam, can trai. Cap 2 (ben trong): nho, thut vao, nen toi hon
+            static boolean inner(String l) {
+              return l != null && (l.startsWith("Thẻ nguồn") || l.startsWith("Thẻ đích") || l.contains("Thẻ thời gian") || l.contains("Chỉ nút") || l.startsWith("Xóa app"));
+            }
+            static String mark(String l) {
+              if (l.startsWith("Xóa")) return "− " + l;
+              if (l.startsWith("Thêm") || l.startsWith("Chọn app") || l.startsWith("Tạo")) return "+ " + l;
+              return l;
+            }
+            void skin(Button x, String label) {
               if (!space()) return;
+              boolean del = label != null && label.startsWith("Xóa"), add = label != null && (label.startsWith("+") || label.startsWith("Thêm") || label.startsWith("Chọn app") || label.startsWith("Tạo"));
+              boolean sub = inner(label);
+              int edge = del ? 0xFFFF4D5E : add ? 0xFF3DFFA0 : 0xFF38E8FF;
               android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-              d.setColor(0xFF0F2A3A); d.setStroke(3, 0xFF38E8FF); d.setCornerRadius(4);
-              x.setBackground(d); x.setTextColor(0xFF38E8FF); x.setAllCaps(true); x.setLetterSpacing(.06f);
-              x.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+              d.setColor(sub ? 0xFF08141D : del ? 0xFF3A1620 : add ? 0xFF0F3B33 : 0xFF16506B);
+              d.setStroke(sub ? 2 : 4, edge); d.setCornerRadius(4);
+              x.setBackground(d);
+              x.setTextColor(del ? 0xFFFF9AA5 : add ? 0xFF8CFFC8 : sub ? 0xFF9EDCEB : 0xFFFFFFFF);
+              x.setAllCaps(false); x.setLetterSpacing(.02f); x.setTextSize(sub ? 13 : 15); x.setMinHeight(0); x.setMinimumHeight(0);
+              x.setPadding(sub ? 20 : 28, 14, 16, 14);
+              x.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+              x.setTypeface(android.graphics.Typeface.MONOSPACE, sub ? android.graphics.Typeface.NORMAL : android.graphics.Typeface.BOLD);
             }
             public void onCreate(Bundle b) {
               setTheme(space() ? android.R.style.Theme_DeviceDefault : android.R.style.Theme_DeviceDefault_Light);
               super.onCreate(b);
+              if (space()) { getWindow().setStatusBarColor(0xFF050B12); getWindow().setNavigationBarColor(0xFF050B12); }
               load();
               render();
               if (b == null && !getIntent().hasExtra("cards") && complete() && (Reader.self == null || !Reader.self.running)) {
@@ -181,13 +201,13 @@ jobs:
               box.setPadding(30, 90, 30, 30);
               if (space()) {
                 TextView head = new TextView(this);
-                head.setText("BOT BƠM");
-                head.setTextSize(28); head.setTextColor(0xFFFFFFFF); head.setLetterSpacing(.2f);
+                head.setText("LINK_APP");
+                head.setTextSize(28); head.setTextColor(0xFFFFFFFF); head.setLetterSpacing(.12f);
                 head.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
                 box.addView(head);
                 TextView sub = new TextView(this);
-                sub.setText("PUMP CONTROL CORE  //  TRẠM ĐIỀU KHIỂN");
-                sub.setTextSize(11); sub.setTextColor(0xFF38E8FF); sub.setLetterSpacing(.12f);
+                sub.setText("APP LINK HUB  //  TRẠM LIÊN KẾT ỨNG DỤNG");
+                sub.setTextSize(11); sub.setTextColor(0xFF8B7CFF); sub.setLetterSpacing(.12f);
                 sub.setTypeface(android.graphics.Typeface.MONOSPACE);
                 box.addView(sub);
               }
@@ -197,7 +217,7 @@ jobs:
               });
               text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + summary() + (prefs().getString("result", "").startsWith("Lỗi") ? "\n" + prefs().getString("result", "") : ""));
               button(box, "Bật quyền Trợ năng", () -> new AlertDialog.Builder(this).setTitle("Bật quyền Trợ năng")
-                  .setMessage("Nếu bị chặn: Cài đặt → Ứng dụng → Bot Bơm → ⋮ → Cho phép cài đặt bị hạn chế, rồi quay lại bật Trợ năng.")
+                  .setMessage("Nếu bị chặn: Cài đặt → Ứng dụng → LINK_APP → ⋮ → Cho phép cài đặt bị hạn chế, rồi quay lại bật Trợ năng.")
                   .setPositiveButton("Mở Trợ năng", (a, b) -> {
                     // Yeu cau Cai dat cuon den va to sang muc Bot Bom (tuy may co ho tro)
                     String me = new android.content.ComponentName(this, Reader.class).flattenToString();
@@ -209,12 +229,12 @@ jobs:
                           .putExtra(Intent.EXTRA_COMPONENT_NAME, me));
                     } catch (Exception x) {
                       // May khong cho phep: mo Tro nang va nhac duong di
-                      toast("Chạm: Ứng dụng đã cài đặt → Bot Bơm → bật công tắc");
+                      toast("Chạm: Ứng dụng đã cài đặt → LINK_APP → bật công tắc");
                       startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                         .putExtra(":settings:fragment_args_key", me).putExtra(":settings:show_fragment_args", args));
                     }
                   })
-                  .setNegativeButton("Cài đặt/Ứng dụng/Bot Bơm", (a, b) -> startActivity(new Intent(
+                  .setNegativeButton("Cài đặt/Ứng dụng/LINK_APP", (a, b) -> startActivity(new Intent(
                       Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName()))))
                   .show());
               button(box, "+ Tạo nhóm", () -> {
@@ -540,7 +560,7 @@ jobs:
                         pen.setColor(0xFF81C784);
                         c.drawRect(x, row[0], x + wide, row[1], pen);
                       }
-                      pen.setColor(0xFF888888);
+                      pen.setColor(space() ? 0xFFB8D8E6 : 0xFF888888);
                       c.drawLine(x, row[0], x + wide, row[0], pen);
                       float mid = (row[0] + row[1]) / 2;
                                   android.graphics.Bitmap bmp = icons.containsKey(key) ? Reader.picture(prefs(), icons.get(key)) : null;
@@ -575,7 +595,7 @@ jobs:
                     int k = Integer.parseInt(link[2]);
                     pen.setStyle(android.graphics.Paint.Style.FILL);
                     pen.setStrokeWidth(2 * dp);
-                    pen.setColor(rules.optJSONObject(k).optInt("act") == 1 ? 0xFF2E7D32 : 0xFFC62828);
+                    pen.setColor(rules.optJSONObject(k).optInt("act") == 1 ? (space() ? 0xFF3DFFA0 : 0xFF2E7D32) : (space() ? 0xFFFF6B7A : 0xFFC62828));
                     c.drawLine(x1, y1, x2, y2, pen);
                     double angle = Math.atan2(y2 - y1, x2 - x1);
                     android.graphics.Path head = new android.graphics.Path();
@@ -883,9 +903,9 @@ jobs:
               TextView t = new TextView(this);
               t.setText("NHÓM " + (i + 1) + (g.optBoolean("active", true) ? " (đang chọn chạy)" : " (đã dừng)"));
               t.setTextSize(20);
-              t.setTextColor(space() ? 0xFF38E8FF : 0xFFFFFFFF);
+              t.setTextColor(space() ? 0xFFB9B0FF : 0xFFFFFFFF);
               if (space()) t.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-              t.setBackgroundColor(space() ? 0xFF0E3A50 : 0xFF1565C0);
+              t.setBackgroundColor(space() ? 0xFF1B2358 : 0xFF1565C0);
               t.setPadding(24, 24, 24, 24);
               box.addView(t);
             }
@@ -1264,9 +1284,14 @@ jobs:
             }
             void button(LinearLayout box, String label, Runnable r) {
               Button x = new Button(this);
-              skin(x);
-              x.setText(label);
+              skin(x, label);
+              x.setText(mark(label));
               x.setOnClickListener(v -> r.run());
+              if (space()) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.setMargins(inner(label) ? 40 : 0, 10, 0, 0);
+                x.setLayoutParams(lp);
+              }
               box.addView(x);
             }
             TableLayout table(LinearLayout box) {
