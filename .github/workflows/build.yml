@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 68; versionName '6.8' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 69; versionName '6.9' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -332,12 +332,16 @@ jobs:
                   String pkg = t.optJSONObject(j).optString("pkg"), app = t.optJSONObject(j).optString("app");
                   button(box, "Thẻ đích: " + app + " (" + Reader.grouped(cards(pkg)).size() + ")", () -> setup(pkg));
                   JSONArray devs = cards(pkg);
-                for (int k = 0; k < devs.length(); k++) {
-                  String dn = devs.optJSONObject(k).optString("name");
-                  int dp = devs.optJSONObject(k).optInt("page");
-                  button(box, "👆 Chỉ nút bật/tắt: " + dn + (prefs().contains("tap:" + pkg + "|" + dn) ? " ✓" : ""), () -> {
-                    if (Reader.self == null) toast("Bật quyền Trợ năng trước");
-                    else Reader.self.pickTap(pkg, dn, dp);
+                if (devs.length() > 0) {
+                  int pointed = 0;
+                  List<String[]> all = new ArrayList<>();
+                  for (int k = 0; k < devs.length(); k++) {
+                    String dn = devs.optJSONObject(k).optString("name");
+                    if (prefs().contains("tap:" + pkg + "|" + dn)) pointed++;
+                    all.add(new String[] {dn, String.valueOf(devs.optJSONObject(k).optInt("page"))});
+                  }
+                  button(box, "👆 Chỉ nút bật/tắt lại (" + pointed + "/" + devs.length() + ")", () -> {
+                    if (Reader.self == null) toast("Bật quyền Trợ năng trước"); else Reader.self.pickTaps(pkg, all);
                   });
                 }
                 button(box, "Xóa app đích " + app, () -> {
@@ -1199,12 +1203,36 @@ jobs:
                 for (Runnable r : save) r.run();
                 prefs().edit().putString("cards:" + pkg, out.toString()).apply();
                 render();
+                // Chon the dich xong thi chi nut bat/tat luon, lan luot cac thiet bi chua chi
+                if (target(pkg) && Reader.self != null) {
+                  List<String[]> need = new ArrayList<>();
+                  JSONArray cs = cards(pkg);
+                  for (int k = 0; k < cs.length(); k++) {
+                    String dn = cs.optJSONObject(k).optString("name");
+                    if (!prefs().contains("tap:" + pkg + "|" + dn)) need.add(new String[] {dn, String.valueOf(cs.optJSONObject(k).optInt("page"))});
+                  }
+                  if (!need.isEmpty()) {
+                    pointing = true;
+                    toast("Chạm vào nút bật/tắt của từng thiết bị");
+                    Reader.self.pickTaps(pkg, need);
+                  }
+                }
               }, () -> {
-                if (from.equals("found:") && Reader.self != null && Reader.self.resume && complete()) {
+                boolean wait = pointing;
+                pointing = false;
+                if (!wait && from.equals("found:") && Reader.self != null && Reader.self.resume && complete()) {
                   prefs().edit().putBoolean("auto", true).apply();
                   Reader.self.start(15000);
                 }
               });
+            }
+            boolean pointing;
+            boolean target(String pkg) {
+              for (int i = 0; i < groups.length(); i++) {
+                JSONArray t = groups.optJSONObject(i).optJSONArray("targets");
+                for (int j = 0; t != null && j < t.length(); j++) if (t.optJSONObject(j).optString("pkg").equals(pkg)) return true;
+              }
+              return false;
             }
             void iconBox(LinearLayout v, List<CheckBox> checks, List<JSONObject> data, JSONObject icon) {
               int n = 1;
@@ -1990,10 +2018,29 @@ jobs:
                   });
             }
             // Nguoi dung cham vao nut nguon tren anh da chup; luu vi tri tuong doi so voi ten thiet bi
+            List<String[]> tapQueue = new ArrayList<>();
+            String tapPkg;
+            // Chi nut bat/tat lan luot cho nhieu thiet bi cua mot app dich
+            void pickTaps(String pkg, List<String[]> list) {
+              tapPkg = pkg;
+              tapQueue = new ArrayList<>(list);
+              afterTap();
+            }
+            void afterTap() {
+              if (tapQueue.isEmpty()) {
+                startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                if (resume) { resume = false; prefs().edit().putBoolean("auto", true).apply(); start(15000); }
+                return;
+              }
+              String[] d = tapQueue.remove(0);
+              pickTap(tapPkg, d[0], Integer.parseInt(d[1]));
+            }
             void pickTap(String pkg, String dev, int page) {
               Bitmap bmp = android.graphics.BitmapFactory.decodeFile(shotFile(pkg, page).getPath());
               if (bmp == null) {
                 android.widget.Toast.makeText(this, "Hãy lấy thẻ app đích lại một lần", 1).show();
+                tapQueue.clear();
+                afterTap();
                 return;
               }
               TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bmp, 0))
@@ -2003,6 +2050,7 @@ jobs:
                     Rect name = device(lines, dev);
                     if (name == null) {
                       android.widget.Toast.makeText(this, "Không thấy tên " + dev + " trên ảnh", 1).show();
+                      afterTap();
                       return;
                     }
                     android.widget.ImageView image = new android.widget.ImageView(this);
@@ -2015,7 +2063,7 @@ jobs:
                             .remove("seen:" + pkg + "|" + dev).apply();
                         endRecord();
                         android.widget.Toast.makeText(this, "Đã lưu vị trí nút của " + dev, 1).show();
-                        startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        h.postDelayed(() -> afterTap(), 400);
                       }
                       return true;
                     });
