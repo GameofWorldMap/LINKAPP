@@ -24,7 +24,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 71; versionName '7.1' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 73; versionName '7.3' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -740,8 +740,8 @@ jobs:
               Cond(LinearLayout v, List<JSONObject> src, Runnable changed) {
                 this.src = src; this.changed = changed;
                 for (JSONObject c : src) if (!cards.contains(title(c))) cards.add(title(c));
-                text(v, "Thẻ nguồn"); card = spin(v, cards);
-                text(v, "Thông số"); item = spin(v, names);
+                card = pick(v, "Thẻ nguồn:", cards);
+                item = pick(v, "Thông số:", names);
                 pic = new ImageView(Main.this); v.addView(pic, new LinearLayout.LayoutParams(-2, -2));
                 op = spin(v, ops);
                 std = new RadioGroup(Main.this); v.addView(std);
@@ -1045,15 +1045,18 @@ jobs:
               return e;
             }
             Spinner spin(LinearLayout v, List<String> items) {
+              return spin(v, items, new EditText(this).getCurrentTextColor(), 18, false);
+            }
+            Spinner spin(LinearLayout v, List<String> items, int color, int size, boolean center) {
               Spinner x = new Spinner(this);
-              int color = new EditText(this).getCurrentTextColor();
               x.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, items) {
                 // O dang chon: tu ve chu de luon nhin thay
                 public android.view.View getView(int i, android.view.View old, android.view.ViewGroup parent) {
                   TextView t = new TextView(getContext());
                   t.setText(getItem(i));
-                  t.setTextSize(18);
+                  t.setTextSize(size);
                   t.setTextColor(color);
+                  if (center) { t.setGravity(android.view.Gravity.CENTER); t.setTypeface(null, android.graphics.Typeface.BOLD); }
                   t.setPadding(12, 24, 12, 24);
                   return t;
                 }
@@ -1226,6 +1229,42 @@ jobs:
                 }
               });
             }
+            // Vung co vien, co tieu de nho, de chia hop thoai thanh cac phan
+            LinearLayout panel(LinearLayout v, String title) {
+              LinearLayout p = new LinearLayout(this);
+              p.setOrientation(LinearLayout.VERTICAL);
+              p.setPadding(24, 18, 24, 18);
+              android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+              d.setColor(space() ? 0x1A38E8FF : 0x0A000000);
+              d.setStroke(2, space() ? 0xFF2B7A99 : 0xFF90A4AE);
+              d.setCornerRadius(10);
+              p.setBackground(d);
+              TextView t = new TextView(this);
+              t.setText(title);
+              t.setTextSize(11);
+              t.setLetterSpacing(.2f);
+              t.setTextColor(space() ? 0xFFB9B0FF : 0xFF607D8B);
+              t.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+              p.addView(t);
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+              lp.setMargins(0, 18, 0, 0);
+              v.addView(p, lp);
+              return p;
+            }
+            // Dong "Nhan:  [ten the o giua, chu lon noi bat]"
+            Spinner pick(LinearLayout v, String label, List<String> items) {
+              LinearLayout row = new LinearLayout(this);
+              row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+              TextView l = new TextView(this);
+              l.setText(label);
+              l.setTextSize(14);
+              l.setTextColor(space() ? 0xFF38E8FF : 0xFF00838F);
+              row.addView(l);
+              Spinner sp = spin(row, items, space() ? 0xFF3DFFA0 : 0xFF1565C0, 20, true);
+              sp.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+              v.addView(row);
+              return sp;
+            }
             boolean pointing;
             boolean target(String pkg) {
               for (int i = 0; i < groups.length(); i++) {
@@ -1262,8 +1301,9 @@ jobs:
               if (src.isEmpty() || dst.isEmpty()) { toast("Cần lưu thẻ ở cả app nguồn và app đích"); return; }
               LinearLayout v = column();
               Runnable[] show = {() -> {}};
-              Cond cond = new Cond(v, src, () -> show[0].run());
-              EditText start = input(v, "Từ giờ, ví dụ 21:30", ""), end = input(v, "Đến giờ, ví dụ 05:30", "");
+              LinearLayout srcPane = panel(v, "NGUỒN · ĐIỀU KIỆN");
+              Cond cond = new Cond(srcPane, src, () -> show[0].run());
+              EditText start = input(srcPane, "Từ giờ, ví dụ 21:30", ""), end = input(srcPane, "Đến giờ, ví dụ 05:30", "");
               LinearLayout week = column();
               week.setPadding(0, 0, 0, 0);
               List<CheckBox> days = new ArrayList<>();
@@ -1276,14 +1316,14 @@ jobs:
                 (days.size() < 4 ? line1 : line2).addView(cb);
                 days.add(cb);
               }
-              v.addView(week);
-              text(v, "Thao tác · Thẻ đích");
-              Spinner act = spin(v, Arrays.asList("BẬT", "TẮT"));
+              srcPane.addView(week);
+              LinearLayout dstPane = panel(v, "ĐÍCH · THAO TÁC");
+              Spinner act = pick(dstPane, "Thao tác:", Arrays.asList("BẬT", "TẮT"));
               List<CheckBox> tos = new ArrayList<>();
               for (String name : dstNames) {
                 CheckBox cb = new CheckBox(this);
                 cb.setText(name);
-                v.addView(cb);
+                dstPane.addView(cb);
                 tos.add(cb);
               }
               TextView preview = new TextView(this);
@@ -1302,10 +1342,11 @@ jobs:
                 public void onItemSelected(AdapterView<?> a1, android.view.View a2, int a3, long a4) { show[0].run(); }
                 public void onNothingSelected(AdapterView<?> a1) {}
               });
-                  text(v, "Thời gian chạy mỗi lần (phút, 0 = không giới hạn)");
-              EditText pump = input(v, "", "0");
-              text(v, "Thời gian tắt giữa lần chạy (phút)");
-              EditText rest = input(v, "", "0");
+              LinearLayout runPane = panel(v, "CHU KỲ CHẠY");
+              text(runPane, "Thời gian chạy mỗi lần (phút, 0 = không giới hạn)");
+              EditText pump = input(runPane, "", "0");
+              text(runPane, "Thời gian tắt giữa lần chạy (phút)");
+              EditText rest = input(runPane, "", "0");
               pump.setInputType(2); rest.setInputType(2);
               JSONObject cur = edit < 0 ? null : g.optJSONArray("rules").optJSONObject(edit);
               if (cur != null) {
@@ -2020,10 +2061,13 @@ jobs:
             // Nguoi dung cham vao nut nguon tren anh da chup; luu vi tri tuong doi so voi ten thiet bi
             List<String[]> tapQueue = new ArrayList<>();
             String tapPkg;
+            int tapIndex, tapTotal;
             // Chi nut bat/tat lan luot cho nhieu thiet bi cua mot app dich
             void pickTaps(String pkg, List<String[]> list) {
               tapPkg = pkg;
               tapQueue = new ArrayList<>(list);
+              tapTotal = list.size();
+              tapIndex = 0;
               afterTap();
             }
             void afterTap() {
@@ -2033,6 +2077,7 @@ jobs:
                 return;
               }
               String[] d = tapQueue.remove(0);
+              tapIndex++;
               pickTap(tapPkg, d[0], Integer.parseInt(d[1]));
             }
             void pickTap(String pkg, String dev, int page) {
@@ -2055,7 +2100,15 @@ jobs:
                     }
                     android.widget.ImageView image = new android.widget.ImageView(this);
                     image.setScaleType(android.widget.ImageView.ScaleType.MATRIX);
-                    image.setImageBitmap(bmp);
+                    // Khoanh thiet bi can chi tren ban sao cua anh
+                    Bitmap marked = bmp.copy(Bitmap.Config.ARGB_8888, true);
+                    Canvas mark = new Canvas(marked);
+                    Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    ring.setStyle(Paint.Style.STROKE);
+                    ring.setStrokeWidth(6);
+                    ring.setColor(0xFF38E8FF);
+                    mark.drawRect(new Rect(name.left - 16, name.top - 12, name.right + 16, name.bottom + 12), ring);
+                    image.setImageBitmap(marked);
                     image.setOnTouchListener((view, e) -> {
                       if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
                         prefs().edit().putString("tap:" + pkg + "|" + dev,
@@ -2069,14 +2122,24 @@ jobs:
                     });
                     android.view.WindowManager wm = (android.view.WindowManager) getSystemService(WINDOW_SERVICE);
                     endRecord();
-                    shotView = image;
+                    android.widget.FrameLayout holder = new android.widget.FrameLayout(this);
+                    holder.addView(image);
+                    android.widget.TextView guide = new android.widget.TextView(this);
+                    String title = dev.contains(" · ") ? dev.substring(0, dev.indexOf(" · ")) : dev;
+                    guide.setText("Chọn bật/tắt thẻ " + tapIndex + "/" + tapTotal + ": " + title + "\nChạm đúng NÚT bật/tắt trong khung xanh");
+                    guide.setTextColor(0xFF38E8FF);
+                    guide.setTextSize(15);
+                    guide.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+                    guide.setBackgroundColor(0xDD050B12);
+                    guide.setPadding(28, 110, 28, 22);
+                    holder.addView(guide, new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.TOP));
+                    shotView = holder;
                     android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(-1, -1,
                         android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                         android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.OPAQUE);
-                    wm.addView(image, lp);
-                    android.widget.Toast.makeText(this, "Chạm đúng NÚT BẬT/TẮT của " + dev, 1).show();
+                    wm.addView(holder, lp);
                   });
             }
             void snap(String pkg, int page, List<org.json.JSONObject> picked) {
