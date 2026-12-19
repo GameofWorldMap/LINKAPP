@@ -3194,6 +3194,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: bot-bom-apk, path: app/build/outputs/apk/debug/app-debug.apk}
       - name: Phat hanh APK de tai truc tiep (khong bi nen zip)
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
