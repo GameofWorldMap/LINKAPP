@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 76; versionName '7.6' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 78; versionName '7.8' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -164,18 +164,30 @@ jobs:
               prefs().edit().putString("groups", groups.toString()).apply();
             }
             // Sua lien ket xong: doc lai nguon va dieu khien thiet bi dich ngay, khong cho chu ky ke tiep
-            void applyNow(JSONObject g) {
-              if (Reader.self == null || !prefs().getBoolean("auto", false) || !g.optBoolean("active", true) || !complete()) return;
-              prefs().edit().remove("due:" + g.optString("gid")).putLong("ok:" + g.optString("gid"), System.currentTimeMillis()).apply();
-              JSONArray rs = g.optJSONArray("rules");
-              for (int k = 0; k < rs.length(); k++) {
-                String key = rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev");
-                prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).apply();
+            void applyNow(JSONObject g) { applyNow(g, null); }
+              // rule: lien ket vua sua. Lien ket chi theo gio thi khong mo lai app nguon, chi cap nhat thiet bi dich
+              void applyNow(JSONObject g, JSONObject rule) {
+                if (Reader.self == null || !prefs().getBoolean("auto", false) || !g.optBoolean("active", true) || !complete()) return;
+                boolean timeOnly = rule != null && rule.optString("op").equals("từ") && !rule.has("and");
+                JSONArray rs = g.optJSONArray("rules");
+                if (timeOnly) {
+                  for (int k = 0; k < rs.length(); k++) {
+                    JSONObject r = rs.optJSONObject(k);
+                    if (r.optString("op").equals("từ") && !r.has("and")) Reader.self.retime(r.optString("pkg") + "|" + r.optString("dev"));
+                  }
+                  Reader.self.start(0);
+                  toast("Đã áp dụng liên kết giờ, chỉ cập nhật thiết bị đích");
+                  return;
+                }
+                prefs().edit().remove("due:" + g.optString("gid")).putLong("ok:" + g.optString("gid"), System.currentTimeMillis()).apply();
+                for (int k = 0; k < rs.length(); k++) {
+                  String key = rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev");
+                  prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).apply();
+                }
+                Reader.self.start(0);
+                toast("Đã áp dụng liên kết, đang cập nhật thiết bị ngay");
               }
-              Reader.self.start(0);
-              toast("Đã áp dụng liên kết, đang cập nhật thiết bị ngay");
-            }
-            boolean complete() {
+              boolean complete() {
               for (int i = 0; i < groups.length(); i++) {
                 JSONObject g = groups.optJSONObject(i);
                 if (g.optBoolean("active", true) && (g.has("pkg") || g.optBoolean("clock")) && g.optJSONArray("rules").length() > 0) return true;
@@ -452,7 +464,11 @@ jobs:
                   JSONObject c = list.optJSONObject(i);
                   String name = c.optString("name");
                   int seen = prefs().getInt("seen:" + to + "|" + name, -1);
-                  line(tb, name, seen == 1 ? "Đang bật" : seen == 0 ? "Đang tắt" : c.optString("val", "—"),
+                  long seenAt = prefs().getLong("seenAt:" + to + "|" + name, 0);
+                  // Chua biet trang thai thi ghi ro, khong lay gia tri luc chup the (co the da cu)
+                  String stateText = seen == 1 ? "Đang bật" : seen == 0 ? "Đang tắt" : "Chưa rõ";
+                  if (seen >= 0 && seenAt > 0) stateText += "\n" + new java.text.SimpleDateFormat("HH:mm", Locale.ROOT).format(new java.util.Date(seenAt));
+                  line(tb, name, stateText,
                       t.optJSONObject(j).optString("app"));
                   if (seen == 1) {
                     android.view.View row = tb.getChildAt(tb.getChildCount() - 1);
@@ -688,7 +704,7 @@ jobs:
                     else {
                       keep();
                       if (i == 2) r.remove("and"); else rules.remove(k);
-                      keep(); if (!complete()) halt(); render(); applyNow(g);
+                      keep(); if (!complete()) halt(); render(); applyNow(g, r);
                     }
                   }).show();
             }
@@ -707,7 +723,7 @@ jobs:
                 if (and == null) and = new JSONArray();
                 and.put(e);
                 put(r, "and", and);
-                keep(); render(); applyNow(g);
+                keep(); render(); applyNow(g, r);
               }, () -> {});
             }
             static String title(JSONObject c) {
@@ -1512,7 +1528,7 @@ jobs:
                   } catch (JSONException x) {}
                 }
                 if (first) { toast("Chưa chọn thẻ đích, liên kết không được lưu"); return; }
-                keep(); render(); applyNow(g);
+                keep(); render(); applyNow(g, r);
               }, () -> {});
             }
             // "21:30" hoac "21h30" thanh so phut, -1 neu sai
@@ -3145,7 +3161,12 @@ jobs:
                 return r != null && code(r) == 1;
               }
               // Chi tra ve thiet bi vua den gio BAT hoac vua het gio: {lenh, tre, trang}
-              Map<String, int[]> timeWants() {
+              // Sua lien ket theo gio: dat lai moc de lan sau tu bat (trong khung) hoac tat (ngoai khung), khong can doc nguon
+                void retime(String k) {
+                  int now = code(timeRules().getOrDefault(k, new ArrayList<>()));
+                  prefs().edit().putInt("ton:" + k, now == 0 ? 1 : 0).remove("tpend:" + k).remove("seen:" + k).apply();
+                }
+                Map<String, int[]> timeWants() {
                 Map<String, int[]> out = new LinkedHashMap<>();
                 for (Map.Entry<String, List<org.json.JSONObject>> e : timeRules().entrySet()) {
                   String k = e.getKey();
