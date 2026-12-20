@@ -3199,5 +3199,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk LINK_APP.apk
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest LINK_APP.apk --target "$GITHUB_SHA" --title "LINK_APP - ban moi nhat" --notes "Tai file LINK_APP.apk roi cai truc tiep."
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create latest LINK_APP.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LINK_APP - ban moi nhat" --notes "Tai file LINK_APP.apk roi cai truc tiep."
