@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 79; versionName '7.9' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 81; versionName '8.1' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -230,27 +230,20 @@ jobs:
                 recreate();
               });
               text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + summary() + (prefs().getString("result", "").startsWith("Lỗi") ? "\n" + prefs().getString("result", "") : ""));
-              button(box, "Bật quyền Trợ năng", () -> new AlertDialog.Builder(this).setTitle("Bật quyền Trợ năng")
-                  .setMessage("Nếu bị chặn: Cài đặt → Ứng dụng → LINK_APP → ⋮ → Cho phép cài đặt bị hạn chế, rồi quay lại bật Trợ năng.")
-                  .setPositiveButton("Mở Trợ năng", (a, b) -> {
-                    // Yeu cau Cai dat cuon den va to sang muc Bot Bom (tuy may co ho tro)
-                    String me = new android.content.ComponentName(this, Reader.class).flattenToString();
-                    Bundle args = new Bundle();
-                    args.putString(":settings:fragment_args_key", me);
-                    try {
-                      // Thu mo thang trang cong tac cua Bot Bom
-                      startActivity(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
-                          .putExtra(Intent.EXTRA_COMPONENT_NAME, me));
-                    } catch (Exception x) {
-                      // May khong cho phep: mo Tro nang va nhac duong di
-                      toast("Chạm: Ứng dụng đã cài đặt → LINK_APP → bật công tắc");
-                      startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                        .putExtra(":settings:fragment_args_key", me).putExtra(":settings:show_fragment_args", args));
-                    }
-                  })
-                  .setNegativeButton("Cài đặt/Ứng dụng/LINK_APP", (a, b) -> startActivity(new Intent(
-                      Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName()))))
-                  .show());
+              button(box, "Bật quyền Trợ năng", () -> {
+                // Vao thang trang cong tac cua LINK_APP trong Tro nang (khong qua hop thoai)
+                String me = new android.content.ComponentName(this, Reader.class).flattenToString();
+                try {
+                  startActivity(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, me));
+                } catch (Exception x) {
+                  toast("Chạm: Ứng dụng đã cài đặt → LINK_APP → bật công tắc");
+                  startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                }
+              });
+              button(box, "Bị chặn? Mở Cài đặt › Ứng dụng › LINK_APP", () -> {
+                toast("Chạm ⋮ → Cho phép cài đặt bị hạn chế, rồi quay lại bật Trợ năng");
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName())));
+              });
               button(box, "+ Tạo nhóm", () -> {
                 JSONObject g = new JSONObject();
                 put(g, "targets", new JSONArray());
@@ -1216,9 +1209,38 @@ jobs:
                 for (int k = 0; icons != null && k < icons.length(); k++) iconBox(boxes, checks, data, icons.optJSONObject(k));
                 android.graphics.Bitmap shot = android.graphics.BitmapFactory.decodeFile(new java.io.File(getFilesDir(), "shot_" + pkg + "_" + c.optInt("page") + ".png").getPath());
                 android.graphics.Rect box = android.graphics.Rect.unflattenFromString(c.optString("box"));
+                // Bot tu tim icon trong khung, chi can tich; khoanh tay o duoi chi dung khi bot bo sot
+                if (shot != null && box != null) {
+                  List<android.graphics.Rect> kept = new ArrayList<>();
+                  for (int k = 0; icons != null && k < icons.length(); k++) {
+                    String sk = icons.optJSONObject(k).optString("ik");
+                    android.graphics.Rect sr = sk.startsWith("auto:") ? android.graphics.Rect.unflattenFromString(sk.substring(5)) : null;
+                    if (sr != null) kept.add(sr);
+                  }
+                  for (android.graphics.Rect ar : Reader.autoIcons(shot, box, c.optJSONArray("raw"))) {
+                    boolean dup = false;
+                    for (android.graphics.Rect sr : kept) {
+                      android.graphics.Rect both = new android.graphics.Rect(ar);
+                      if (both.intersect(sr) && both.width() * both.height() * 2 > Math.min(ar.width() * ar.height(), sr.width() * sr.height())) dup = true;
+                    }
+                    if (dup) continue;
+                    android.graphics.Rect fit = new android.graphics.Rect(ar);
+                    if (!fit.intersect(0, 0, shot.getWidth(), shot.getHeight())) continue;
+                    JSONObject icon = new JSONObject();
+                    put(icon, "label", "Icon @" + (ar.left - box.left) + "," + (ar.top - box.top));
+                    put(icon, "unit", "icon"); put(icon, "val", "1icon"); put(icon, "ik", "auto:" + ar.flattenToString());
+                    put(icon, "cellrect", ar.flattenToString());
+                    put(icon, "spec", c.optString("base", c.optString("spec")));
+                    CheckBox cb = new CheckBox(this);
+                    cb.setText(icon.optString("label"));
+                    cb.setCompoundDrawablesWithIntrinsicBounds(null, null, new android.graphics.drawable.BitmapDrawable(getResources(),
+                        android.graphics.Bitmap.createScaledBitmap(android.graphics.Bitmap.createBitmap(shot, fit.left, fit.top, fit.width(), fit.height()), 80, 80, true)), null);
+                    boxes.addView(cb); checks.add(cb); data.add(icon);
+                  }
+                }
                 v.addView(boxes);
                 CheckBox want = new CheckBox(this);
-                want.setText("Icon (cắt từ ảnh thẻ)");
+                want.setText("Khoanh icon bằng tay (khi bot chưa tự tìm thấy)");
                 v.addView(want);
                 LinearLayout crop = column();
                 crop.setPadding(0, 0, 0, 0);
@@ -1553,9 +1575,9 @@ jobs:
             void iconBox(LinearLayout v, List<CheckBox> checks, List<JSONObject> data, JSONObject icon) {
               int n = 1;
               for (JSONObject d : data) if (d.has("tpl")) n++;
-              put(icon, "label", "Icon " + n); put(icon, "unit", "icon"); put(icon, "val", "1icon");
+              put(icon, "label", icon.optString("label0", "").isEmpty() ? "Icon " + n : icon.optString("label0")); put(icon, "unit", "icon"); put(icon, "val", "1icon");
               CheckBox cb = new CheckBox(this);
-              cb.setText("Icon " + n);
+              cb.setText(icon.optString("label"));
               android.graphics.Bitmap bmp = Reader.picture(prefs(), icon.optString("tpl"));
               if (bmp != null) cb.setCompoundDrawablesWithIntrinsicBounds(null, null, new android.graphics.drawable.BitmapDrawable(getResources(), bmp), null);
               v.addView(cb); checks.add(cb); data.add(icon);
@@ -2634,12 +2656,46 @@ jobs:
                     out.put(key, g);
                   }
                   if (c.has("ik")) g.getJSONArray("sel").put(c.optString("ik"));
-                  if (c.has("tpl")) g.getJSONArray("icons").put(new org.json.JSONObject().put("tpl", c.optString("tpl")).put("spec", c.optString("spec")));
+                  if (c.has("tpl")) {
+                    String nm = c.optString("name"), tt = c.optString("title");
+                    g.getJSONArray("icons").put(new org.json.JSONObject().put("tpl", c.optString("tpl")).put("spec", c.optString("spec"))
+                        .put("label0", tt.length() > 0 && nm.startsWith(tt + " · ") ? nm.substring(tt.length() + 3) : "")
+                        .put("ik", c.optString("ik").startsWith("auto:") ? c.optString("ik") : ""));
+                  }
                 } catch (org.json.JSONException e) {}
               }
               return new ArrayList<>(out.values());
             }
             // Vung the tren man hinh hien tai (doi theo tieu de the), null neu khong thay tieu de
+            // Tu tim icon trong khung: bo vung chu, lay cac mang hinh vua phai (khong qua to, khong qua det)
+            static List<Rect> autoIcons(Bitmap shot, Rect box, org.json.JSONArray raw) {
+              List<Rect> out = new ArrayList<>();
+              Rect in = new Rect(box);
+              if (!in.intersect(0, 0, shot.getWidth(), shot.getHeight()) || in.width() < 40 || in.height() < 40) return out;
+              int w = in.width(), h = in.height();
+              boolean[] m = mask(pixels(Bitmap.createBitmap(shot, in.left, in.top, w, h)), w, false);
+              for (int i = 0; raw != null && i < raw.length(); i++) {
+                org.json.JSONObject o = raw.optJSONObject(i);
+                for (int y = Math.max(0, o.optInt("tp") - in.top - 4); y < Math.min(h, o.optInt("b") - in.top + 4); y++)
+                  for (int x = Math.max(0, o.optInt("l") - in.left - 4); x < Math.min(w, o.optInt("r") - in.left + 4); x++) m[y * w + x] = false;
+              }
+              int limit = Math.min(w, h) * 45 / 100;
+              List<int[]> found = blobs(m, w), good = new ArrayList<>();
+              join(found, Math.max(3, Math.min(w, h) / 40), limit);
+              for (int[] k : found) {
+                int bw = k[2] - k[0], bh = k[3] - k[1], on = 0;
+                if (bw < 14 || bh < 14 || bw > limit || bh > limit || bw > bh * 3 || bh > bw * 3) continue;
+                for (int y = k[1]; y < k[3]; y++) for (int x = k[0]; x < k[2]; x++) if (m[y * w + x]) on++;
+                if (on * 100 >= bw * bh * 12) good.add(k);
+              }
+              good.sort((p, q) -> (q[2] - q[0]) * (q[3] - q[1]) - (p[2] - p[0]) * (p[3] - p[1]));
+              for (int i = 0; i < good.size() && out.size() < 8; i++) {
+                int[] k = good.get(i);
+                out.add(new Rect(in.left + k[0] - 4, in.top + k[1] - 4, in.left + k[2] + 4, in.top + k[3] + 4));
+              }
+              out.sort((p, q) -> p.top != q.top ? p.top - q.top : p.left - q.left);
+              return out;
+            }
             static Rect area(List<Text.Line> lines, org.json.JSONObject s) {
               Rect b = Rect.unflattenFromString(s.optString("box"));
               String anchor = s.optString("anchor");
