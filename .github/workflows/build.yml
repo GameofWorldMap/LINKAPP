@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 82; versionName '8.2' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 85; versionName '8.5' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -164,27 +164,32 @@ jobs:
               prefs().edit().putString("groups", groups.toString()).apply();
             }
             // Sua lien ket xong: doc lai nguon va dieu khien thiet bi dich ngay, khong cho chu ky ke tiep
-            void applyNow(JSONObject g) { applyNow(g, null); }
+            // xoa app: khong mo app dich nao
+            void applyNow(JSONObject g) { applyNow(g, null, new HashSet<>()); }
+            void applyNow(JSONObject g, JSONObject r) { applyNow(g, r, new HashSet<>(Collections.singleton(r.optString("pkg") + "|" + r.optString("dev")))); }
               // rule: lien ket vua sua. Lien ket chi theo gio thi khong mo lai app nguon, chi cap nhat thiet bi dich
-              void applyNow(JSONObject g, JSONObject rule) {
+              void applyNow(JSONObject g, JSONObject rule, Set<String> keys) {
                 if (Reader.self == null || !prefs().getBoolean("auto", false) || !g.optBoolean("active", true) || !complete()) return;
                 boolean timeOnly = rule != null && rule.optString("op").equals("từ") && !rule.has("and");
                 JSONArray rs = g.optJSONArray("rules");
                 if (timeOnly) {
                   for (int k = 0; k < rs.length(); k++) {
                     JSONObject r = rs.optJSONObject(k);
-                    if (r.optString("op").equals("từ") && !r.has("and")) Reader.self.retime(r.optString("pkg") + "|" + r.optString("dev"));
+                    String k2 = r.optString("pkg") + "|" + r.optString("dev");
+                    if (r.optString("op").equals("từ") && !r.has("and") && keys.contains(k2)) Reader.self.retime(k2);
                   }
                   Reader.self.start(0);
+                  Reader.self.only = keys;
                   toast("Đã áp dụng liên kết giờ, chỉ cập nhật thiết bị đích");
                   return;
                 }
                 prefs().edit().remove("miss:" + g.optString("gid")).remove("due:" + g.optString("gid")).putLong("ok:" + g.optString("gid"), System.currentTimeMillis()).apply();
                 for (int k = 0; k < rs.length(); k++) {
                   String key = rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev");
-                  prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).apply();
+                  if (keys.contains(key)) prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).apply();
                 }
                 Reader.self.start(0);
+                Reader.self.only = keys;
                 toast("Đã áp dụng liên kết, đang cập nhật thiết bị ngay");
               }
               boolean complete() {
@@ -273,6 +278,7 @@ jobs:
               button(box, "Xem trạng thái Nhóm " + (i + 1), () -> showStatus(g, i));
               TableLayout cyc = table(box);
               cell(cyc, "Chu kỳ quét (phút)", g, "every", 5);
+              cell(cyc, "Trễ giữa các đích (giây)", g, "delay", 10);
               button(box, "Chọn app nguồn", () -> pick((pkg, app) -> { put(g, "pkg", pkg); put(g, "app", app); }));
                 boolean clock = g.optBoolean("clock");
               button(box, clock ? "✓ Thẻ Thời gian hệ thống (bấm để bỏ)" : "+ Thẻ Thời gian hệ thống", () -> {
@@ -348,8 +354,6 @@ jobs:
               diagram(box, g);
               button(box, "+ Liên kết thẻ", () -> link(g, -1));
               button(box, "Xóa nhóm", () -> { keep(); groups.remove(i); savers.clear(); keep(); if (!complete()) halt(); render(); });
-                TableLayout c = table(box);
-                cell(c, "Trễ giữa các đích (giây)", g, "delay", 10);
               LinearLayout row = new LinearLayout(this);
               box.addView(row);
               Button runBtn = half(row, "▶ Chạy", () -> {
@@ -1657,6 +1661,7 @@ jobs:
                 put(r, "act", act.getSelectedItemPosition() == 0 ? 1 : 0);
                 put(r, "pump", pm); put(r, "rest", rs);
                 boolean first = true;
+                Set<String> touched = new HashSet<>();
                 for (int d = 0; d < tos.size(); d++) {
                   if (!tos.get(d).isChecked()) continue;
                   try {
@@ -1664,13 +1669,14 @@ jobs:
                     JSONObject one = new JSONObject(r.toString());
                     put(one, "pkg", dstPkg.get(d)); put(one, "dev", dst.get(d).optString("name"));
                     put(one, "dpage", dst.get(d).optInt("page"));
+                    touched.add(dstPkg.get(d) + "|" + dst.get(d).optString("name"));
                     if (cur != null && first) g.optJSONArray("rules").put(edit, one);
                     else g.optJSONArray("rules").put(one);
                     first = false;
                   } catch (JSONException x) {}
                 }
                 if (first) { toast("Chưa chọn thẻ đích, liên kết không được lưu"); return; }
-                keep(); render(); applyNow(g, r);
+                keep(); render(); applyNow(g, r, touched);
               }, () -> {});
             }
             // "21:30" hoac "21h30" thanh so phut, -1 neu sai
@@ -1768,6 +1774,7 @@ jobs:
             final Set<Integer> todo = new HashSet<>();
             String front;
             String why = "";
+            Set<String> only; // khac null: chi thao tac cac thiet bi nay (vua sua lien ket)
             protected void onServiceConnected() {
               self = this;
               Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
@@ -1780,7 +1787,7 @@ jobs:
             public void onInterrupt() {}
             SharedPreferences prefs() { return getSharedPreferences("bot", MODE_PRIVATE); }
             void stop() {
-              run++; running = false; h.removeCallbacksAndMessages(null);
+              run++; only = null; running = false; h.removeCallbacksAndMessages(null);
               if (screen != null && screen.isHeld()) screen.release();
               if (cpu != null && cpu.isHeld()) cpu.release();
             }
@@ -1797,7 +1804,7 @@ jobs:
             void wake(int id) {
               plan();
               boolean cutting = cutNow != null;
-              if (!cutting && todo.isEmpty() && timeWants().isEmpty()) { later(id, waitMs(), () -> wake(id)); return; }
+              if (!cutting && todo.isEmpty() && timeWants().isEmpty()) { only = null; later(id, waitMs(), () -> wake(id)); return; }
               AccessibilityNodeInfo top = getRootInActiveWindow();
               front = top == null ? null : String.valueOf(top.getPackageName());
               PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -1873,6 +1880,8 @@ jobs:
                 org.json.JSONObject o = g.optJSONObject(i);
                 if (usable(o) && System.currentTimeMillis() + 20000 >= prefs().getLong("due:" + o.optString("gid", "i" + i), 0)) todo.add(i);
               }
+              // vua sua lien ket: chi doc nhom co thiet bi do, nhom khac den han se chay ngay luot sau
+              if (only != null) todo.removeIf(i -> Collections.disjoint(devices(g.optJSONObject(i)), only));
               for (int pass = 0; pass < g.length(); pass++)
                 for (int i = 0; i < g.length(); i++)
                   for (int k : new ArrayList<>(todo))
@@ -1964,7 +1973,8 @@ jobs:
               return need > 0;
             }
             // Mo app, doi, chup va OCR. next nhan null neu loi.
-            void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) {
+            void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) { look(id, pkg, refresh, next, 1); }
+            void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next, int again) {
               why = "";
               Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
               if (open == null) { why = " (không mở được app)"; next.accept(null); return; }
@@ -1972,6 +1982,10 @@ jobs:
               String steps = prefs().getString("steps:" + pkg, "");
               java.util.function.Predicate<List<Text.Line>> ready = l -> loaded(pkg, l);
               Runnable read = () -> until(id, pkg, ready, 15000, lines -> {
+                org.json.JSONArray a = savedCards(pkg);
+                boolean first = false;
+                for (int n = 0; n < a.length(); n++) first |= a.optJSONObject(n).optInt("page") == 0;
+                if (again > 0 && !steps.isEmpty() && first && (lines == null || !loaded(pkg, lines))) { look(id, pkg, refresh, next, again - 1); return; }
                 if (lines == null && why.isEmpty()) why = " (app không ở trên màn hình)";
                 next.accept(lines);
               });
@@ -2196,26 +2210,22 @@ jobs:
                 end.run();
               });
             }
-            void tap(int id, String pkg, String[] steps, int i, Runnable end) { tap(id, pkg, steps, i, end, 5); }
-            void tap(int id, String pkg, String[] steps, int i, Runnable end, int tries) {
+            void tap(int id, String pkg, String[] steps, int i, Runnable end) { tap(id, pkg, steps, i, end, 0); }
+            // Lan 0: bam dung vi tri da luu. Man hinh khong doi moi so mau quanh nut (lan 1, 2)
+            void tap(int id, String pkg, String[] steps, int i, Runnable end, int attempt) {
               String[] v = steps[i].split(",");
               // cho >333ms sau lan chup truoc, neu khong Android tu choi chup lien tiep
               later(id, 350, () -> grab(id, shot -> {
                 int[] off = {0, 0};
-                if (v.length > 6 && shot != null) {
-                  int[] m = locate(shot, v[6]);
-                  if (m == null) {
-                    // nut bi che (quang cao) hoac chua tai xong: cho, roi thu nut Quay lai 1 lan
-                    if (tries > 0) {
-                      if (tries == 2) performGlobalAction(GLOBAL_ACTION_BACK);
-                      later(id, 1500, () -> ensure(id, pkg, 6, () -> tap(id, pkg, steps, i, end, tries - 1), end));
-                    } else {
-                      why = " (không thấy nút ở thao tác " + (i + 1) + "/" + steps.length + ")";
-                      end.run();
-                    }
+                if (attempt > 0 && v.length > 6 && shot != null) {
+                  int[] m = locate(shot, v[6], 30);
+                  if (m != null) off = m;
+                  else if (attempt == 1 && i > 0) {
+                    // khong thay nut quanh cho cu (co the bi quang cao che): Quay lai 1 lan roi thu tiep
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    later(id, 1500, () -> ensure(id, pkg, 6, () -> tap(id, pkg, steps, i, end, 2), end));
                     return;
                   }
-                  off = m;
                 }
                 int[] before = shot == null ? null : thumb(shot);
                 Path p = new Path();
@@ -2223,11 +2233,19 @@ jobs:
                 p.lineTo(Math.max(0, Float.parseFloat(v[2]) + off[0]), Math.max(0, Float.parseFloat(v[3]) + off[1]));
                 int ms = Integer.parseInt(v[4]);
                 gesture(p, ms);
-                // buoc cuoi: chuyen ngay sang doc du lieu (cho tai du nam o buoc doc)
-                if (i + 1 == steps.length) { later(id, ms + 300, end); return; }
-                String[] nx = steps[i + 1].split(",");
-                int[] at = {(int) Float.parseFloat(nx[0]), (int) Float.parseFloat(nx[1])};
-                later(id, ms + 300, () -> settle(id, pkg, before, at, 300, 1, 15000, () -> play(id, pkg, steps, i + 1, end)));
+                Runnable go = () -> {
+                  // buoc cuoi: chuyen ngay sang doc du lieu (cho tai du nam o buoc doc)
+                  if (i + 1 == steps.length) { later(id, 300, end); return; }
+                  String[] nx = steps[i + 1].split(",");
+                  int[] at = {(int) Float.parseFloat(nx[0]), (int) Float.parseFloat(nx[1])};
+                  settle(id, pkg, before, at, 300, 1, 15000, () -> play(id, pkg, steps, i + 1, end));
+                };
+                boolean swipe = Math.hypot(Float.parseFloat(v[2]) - Float.parseFloat(v[0]), Float.parseFloat(v[3]) - Float.parseFloat(v[1])) > 40;
+                if (swipe || attempt >= 2 || before == null) { later(id, ms + 300, go); return; }
+                later(id, ms + 2000, () -> grab(id, after -> {
+                  if (after != null && showing(pkg) && moved(thumb(after), before) < .02) tap(id, pkg, steps, i, end, attempt + 1);
+                  else go.run();
+                }));
               }));
             }
             android.view.View pad, save;
@@ -2263,7 +2281,7 @@ jobs:
               long[] time = {System.currentTimeMillis(), 0};
               int[] count = {0};
               android.widget.Button done = new android.widget.Button(this);
-              done.setText("BƯỚC 1: đến màn hình cần lấy\nrồi bấm LƯU (0)");
+              done.setText("BƯỚC 1: đến màn hình cần lấy\nrồi bấm LƯU (1)");
               pad = new android.view.View(this);
               pad.setBackgroundColor(0x18FF0000);
               pad.setOnTouchListener((view, e) -> {
@@ -2284,12 +2302,12 @@ jobs:
                   grab(run, shot -> {
                     if (pad != view) return;
                     String sig = shot == null || Math.hypot(x - sx, y - sy) > 40 ? ""
-                        : sign(shot, new Rect((int) sx - 136, (int) sy - 88, (int) sx + 136, (int) sy + 88), null);
+                        : sign(shot, new Rect((int) sx - 96, (int) sy - 48, (int) sx + 96, (int) sy + 48), null);
                     out.append(sx).append(',').append(sy).append(',').append(x).append(',').append(y)
                         .append(',').append(ms).append(',').append(gap);
                     if (!sig.isEmpty()) out.append(',').append(sig);
                     out.append(';');
-                    done.setText("BƯỚC 1: LƯU (" + (++count[0]) + ")");
+                    done.setText("BƯỚC 1: LƯU (" + (++count[0] + 1) + ")");
                     Path p = new Path();
                     p.moveTo(sx, sy);
                     p.lineTo(x, y);
@@ -2746,9 +2764,9 @@ jobs:
             // Tim mau tren anh moi (doc theo ca man hinh, ngang lech it). Tra ve {dx, dy}, null = khong thay
             static Bitmap seenBmp;
             static final Map<String, int[]> seenAt = new HashMap<>();
-            static int[] locate(Bitmap bmp, String sig) {
+            static int[] locate(Bitmap bmp, String sig, int reach) {
               if (bmp != seenBmp) { seenBmp = bmp; seenAt.clear(); }
-              if (seenAt.containsKey(sig)) return seenAt.get(sig);
+              if (seenAt.containsKey(reach + sig)) return seenAt.get(reach + sig);
               String[] v = sig.split("~");
               int w = Integer.parseInt(v[0]), h = Integer.parseInt(v[1]), left = Integer.parseInt(v[2]), top = Integer.parseInt(v[3]);
               byte[] data = android.util.Base64.decode(v[4], android.util.Base64.NO_WRAP);
@@ -2770,7 +2788,7 @@ jobs:
               for (int k = 0; k < CELL; k += 2) {
                 int ox = left % CELL, oy = (top + k) % CELL, sw = (bw - ox) / CELL, sh = (bh - oy) / CELL;
                 int[] g = grayGrid(px, bw, bh, ox, oy);
-                for (int y = 0; y + h <= sh; y++)
+                for (int y = Math.max(0, top / CELL - reach); y <= Math.min(sh - h, top / CELL + reach); y++)
                   for (int x = Math.max(0, left / CELL - 6); x <= Math.min(sw - w, left / CELL + 6); x++) {
                     double s1 = 0, s2 = 0, cross = 0;
                     for (int i = 0; i < n; i++) {
@@ -2791,7 +2809,7 @@ jobs:
                 double d = Math.hypot(c[1], c[2]);
                 if (c[0] >= best - .03 && d < near) { near = d; out = new int[] {(int) c[1], (int) c[2]}; }
               }
-              seenAt.put(sig, out);
+              seenAt.put(reach + sig, out);
               return out;
             }
             static Rect area(List<Text.Line> lines, org.json.JSONObject s) {
@@ -2809,7 +2827,7 @@ jobs:
               }
               if (best == null) {
                 // khong thay chu neo: tim theo mau hinh
-                int[] m = sig.isEmpty() || !(lines instanceof Shot) ? null : locate(((Shot) lines).bmp, sig);
+                int[] m = sig.isEmpty() || !(lines instanceof Shot) ? null : locate(((Shot) lines).bmp, sig, 10000);
                 if (m == null) return null;
                 b.offset(m[0], m[1]);
                 return b;
@@ -3271,11 +3289,13 @@ jobs:
               if (i == g.length()) {
                   // Gom cac the cung app dung canh nhau (va theo trang) de chi mo app 1 lan
                   for (Map.Entry<String, int[]> tw : timeWants().entrySet()) {
+                    if (only != null && !only.contains(tw.getKey())) continue;
                     int code = tw.getValue()[0];
                     prefs().edit().putInt("tpend:" + tw.getKey(), code).remove("seen:" + tw.getKey()).apply();
                     want.put(tw.getKey(), new int[] {code, tw.getValue()[1], tw.getValue()[2]});
                     log.append("\n→ ").append(tw.getKey().substring(tw.getKey().indexOf('|') + 1)).append(code == 1 ? ": đến giờ BẬT" : ": đến giờ TẮT");
                   }
+                  if (only != null) { want.keySet().retainAll(only); only = null; }
                   List<Map.Entry<String, int[]>> order = new ArrayList<>(want.entrySet());
                   order.sort((a, b) -> {
                     int c = a.getKey().substring(0, a.getKey().indexOf('|')).compareTo(b.getKey().substring(0, b.getKey().indexOf('|')));
