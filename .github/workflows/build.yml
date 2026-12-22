@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 100; versionName '10.0' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 101; versionName '10.1' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -300,7 +300,7 @@ jobs:
                 button(box, "Thẻ nguồn: " + srcApp + " (" + Reader.grouped(cards(src)).size() + ")", () -> setup(src));
                 button(box, "Xóa app nguồn " + srcApp, () -> new AlertDialog.Builder(this).setTitle("Xóa app nguồn " + srcApp)
                     .setMessage("Xóa luôn các thẻ nguồn và những liên kết dùng thẻ này?")
-                    .setPositiveButton("Xóa", (a, b) -> {
+                    .setPositiveButton("OK", (a, b) -> {
                       keep();
                       Set<String> names = new HashSet<>();
                       JSONArray mine = cards(src);
@@ -351,16 +351,16 @@ jobs:
                     if (Reader.self == null) toast("Bật quyền Trợ năng trước"); else Reader.self.pickTaps(pkg, all);
                   });
                 }
-                button(box, "Xóa app đích " + app, () -> {
+                button(box, "Xóa app đích " + app, () -> sure("Xóa app đích " + app, "Xóa app này cùng những liên kết điều khiển nó?", () -> {
                     keep(); t.remove(n);
                     JSONArray rs = g.optJSONArray("rules");
                     for (int k = rs.length() - 1; k >= 0; k--) if (rs.optJSONObject(k).optString("pkg").equals(pkg)) rs.remove(k);
                     savers.clear(); keep(); if (!complete()) halt(); render(); applyNow(g);
-                  });
+                  }));
                 }
               diagram(box, g);
               button(box, "+ Liên kết thẻ", () -> link(g, -1));
-              button(box, "Xóa nhóm", () -> { keep(); groups.remove(i); savers.clear(); keep(); if (!complete()) halt(); render(); });
+              button(box, "Xóa nhóm", () -> sure("Xóa Nhóm " + (i + 1), "Xóa nhóm này cùng mọi liên kết trong nhóm?", () -> { keep(); groups.remove(i); savers.clear(); keep(); if (!complete()) halt(); render(); }));
               LinearLayout row = new LinearLayout(this);
               box.addView(row);
               Button runBtn = half(row, "▶ Chạy", () -> {
@@ -697,6 +697,11 @@ jobs:
               };
               box.addView(map);
             }
+            // Moi thao tac xoa deu hoi lai: bam OK moi xoa
+            void sure(String title, String message, Runnable act) {
+              new AlertDialog.Builder(this).setTitle(title).setMessage(message)
+                  .setPositiveButton("OK", (a, b) -> act.run()).setNegativeButton("Hủy", null).show();
+            }
             void menu(JSONObject g, int k) {
               JSONArray rules = g.optJSONArray("rules");
               JSONObject r = rules.optJSONObject(k);
@@ -705,11 +710,11 @@ jobs:
                   .setItems(new String[] {"Sửa liên kết", "Thêm điều kiện (VÀ)", "Xóa các điều kiện thêm", "Xóa liên kết"}, (x, i) -> {
                     if (i == 0) link(g, k);
                     else if (i == 1) more(g, r);
-                    else {
+                    else sure(i == 2 ? "Xóa các điều kiện thêm" : "Xóa liên kết", cond(r, true) + " → " + (r.optInt("act") == 1 ? "BẬT " : "TẮT ") + r.optString("dev"), () -> {
                       keep();
                       if (i == 2) r.remove("and"); else rules.remove(k);
                       keep(); if (!complete()) halt(); render(); applyNow(g, r);
-                    }
+                    });
                   }).show();
             }
             void more(JSONObject g, JSONObject r) {
@@ -1113,7 +1118,7 @@ jobs:
                   })
                   .setNeutralButton("− Xóa tất cả thẻ", (a, b) -> new AlertDialog.Builder(this).setTitle("Xóa tất cả thẻ của app này?")
                       .setMessage("Các liên kết dùng những thẻ này cũng bị xóa. Sau đó bạn lấy thẻ lại từ đầu.")
-                      .setPositiveButton("Xóa", (c, d) -> wipeCards(pkg)).setNegativeButton("Hủy", null).show()).show();
+                      .setPositiveButton("OK", (c, d) -> wipeCards(pkg)).setNegativeButton("Hủy", null).show()).show();
             }
             void wipeCards(String pkg) {
               keep();
