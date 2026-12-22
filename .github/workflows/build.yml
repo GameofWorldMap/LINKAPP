@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 97; versionName '9.7' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 98; versionName '9.8' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -2172,7 +2172,8 @@ jobs:
                 org.json.JSONArray a = savedCards(pkg);
                 boolean front = false;
                 for (int n = 0; n < a.length(); n++) front |= a.optJSONObject(n).optInt("page") == 0;
-                if (goal == null && front) gather(id, pkg, System.currentTimeMillis() + 15000, 0, new HashSet<>(), new ArrayList<>(), result);
+                // trang lay the: cho 4 giay cho so lieu cap nhat du roi moi chup
+                if (goal == null && front) { trace("Chờ 4 giây cho trang tải xong"); later(id, 4000, () -> gather(id, pkg, System.currentTimeMillis() + 15000, 0, new HashSet<>(), new ArrayList<>(), result)); }
                 else until(id, pkg, ready, goal != null ? 8000 : 15000, result);
               };
               if (!steps.isEmpty() && steps.split(";")[0].split(",").length > 6) later(id, 800, () -> play(id, pkg, steps.split(";"), 0, read));
@@ -2331,6 +2332,8 @@ jobs:
               p.lineTo(m.widthPixels / 2f, m.heightPixels * 0.35f);
               gesture(p, 900);
             }
+            // cuon 1 trang lay the roi cho trang dung yen han (tong khoang 3,4 giay)
+            void downWait(int id, Runnable end) { down(id, 1, () -> later(id, 2000, end)); }
             void down(int id, int n, Runnable end) {
               if (n <= 0) { end.run(); return; }
               swipeUp();
@@ -2350,7 +2353,7 @@ jobs:
               shoot(id, 1, max, got, pending, end);
             }
             void shoot(int id, int page, int max, List<List<Text.Line>> got, int[] pending, Runnable end) {
-              down(id, 1, () -> grab(id, bmp -> {
+              downWait(id, () -> grab(id, bmp -> {
                 Consumer<List<Text.Line>> store = lines -> {
                   got.set(page, lines);
                   if (--pending[0] == 0) end.run();
