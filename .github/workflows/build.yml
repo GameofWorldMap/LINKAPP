@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 98; versionName '9.8' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 100; versionName '10.0' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -236,13 +236,18 @@ jobs:
               });
               text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + summary() + (prefs().getString("result", "").startsWith("Lỗi") ? "\n" + prefs().getString("result", "") : ""));
               button(box, "Bật quyền Trợ năng", () -> {
-                // Vao thang trang cong tac cua LINK_APP trong Tro nang (khong qua hop thoai)
-                String me = new android.content.ComponentName(this, Reader.class).flattenToString();
+                // Samsung: mo thang trang "Ung dung da cai dat"; may khac: trang cong tac cua LINK_APP hoac trang Tro nang
                 try {
-                  startActivity(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, me));
-                } catch (Exception x) {
-                  toast("Chạm: Ứng dụng đã cài đặt → LINK_APP → bật công tắc");
-                  startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                  startActivity(new Intent("com.samsung.accessibility.installed_service"));
+                  toast("Chạm LINK_APP rồi bật công tắc");
+                } catch (Exception notSamsung) {
+                  String me = new android.content.ComponentName(this, Reader.class).flattenToString();
+                  try {
+                    startActivity(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, me));
+                  } catch (Exception x) {
+                    toast("Chạm: Ứng dụng đã cài đặt → LINK_APP → bật công tắc");
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                  }
                 }
               });
               button(box, "Bị chặn? Mở Cài đặt › Ứng dụng › LINK_APP", () -> {
@@ -1827,6 +1832,7 @@ jobs:
             void start(int delay) {
               stop();
               running = true;
+              monitorStart();
               cpu = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bot:cpu");
               cpu.acquire();
               int id = run;
@@ -1853,8 +1859,13 @@ jobs:
             void watch(int id) {
               h.postDelayed(() -> { if (id == run) watch(id); }, 5000); // kiem tra moi 5 giay // khong tinh vao beat
               long now = System.currentTimeMillis();
-              if (busy && now - Math.max(beat, busySince) > 30000) {
-                trace("Bị treo hơn 30 giây, chạy lại chu kỳ");
+              boolean stale = busy && now - Math.max(beat, busySince) > 25000;
+              // ung dung vua bi tam dung thi viec dang cho se chay ngay sau do: kiem tra lai lan nua
+              if (stale && !suspect) { suspect = true; return; }
+              suspect = false;
+              if (stale) {
+                trace("Bị treo hơn 30 giây (bước cuối: " + stage + ", màn hình "
+                    + (((PowerManager) getSystemService(POWER_SERVICE)).isInteractive() ? "bật" : "tắt") + "), chạy lại chu kỳ");
                 busy = false;
                 start(1000);
                 return;
@@ -1950,6 +1961,42 @@ jobs:
             }
             // beat: moc hoat dong gan nhat du kien; qua lau khong co gi chay nghia la chuoi xu ly da dut
             long beat;
+            boolean suspect;
+            volatile String stage = "";
+            volatile long mainSeen;
+            Thread monitor;
+            // Luong rieng: phan biet "dien thoai tam dung app" voi "luong chinh bi ket", ghi ro ket o ham nao
+            void monitorStart() {
+              if (monitor != null) return;
+              android.os.Handler ping = new android.os.Handler(android.os.Looper.getMainLooper());
+              monitor = new Thread(() -> {
+                long last = System.currentTimeMillis();
+                boolean told = false;
+                mainSeen = last;
+                while (true) {
+                  try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+                  long now = System.currentTimeMillis();
+                  boolean paused = now - last > 8000;
+                  if (paused && busy) trace("Điện thoại đã tạm dừng ứng dụng " + (now - last) / 1000 + " giây");
+                  if (paused || !busy) mainSeen = now;
+                  last = now;
+                  ping.post(() -> mainSeen = System.currentTimeMillis());
+                  if (now - mainSeen < 8000) { told = false; continue; }
+                  if (told) continue;
+                  told = true;
+                  StringBuilder b = new StringBuilder("Luồng chính kẹt (" + stage + "):");
+                  StackTraceElement[] st = android.os.Looper.getMainLooper().getThread().getStackTrace();
+                  for (int i = 0, ours = 0; i < st.length && ours < 4; i++) {
+                    boolean mine = st[i].getClassName().startsWith("vn.botbom");
+                    if (mine) ours++;
+                    if (i < 3 || mine) b.append(' ').append(st[i].getMethodName()).append(':').append(st[i].getLineNumber());
+                  }
+                  trace(b.toString());
+                }
+              });
+              monitor.setDaemon(true);
+              monitor.start();
+            }
             void later(int id, int ms, Runnable r) {
               if (r != null && ms < 180000) beat = Math.max(beat, System.currentTimeMillis() + ms);
               h.postDelayed(() -> { if (id == run) r.run(); }, ms);
@@ -1959,11 +2006,11 @@ jobs:
               if (client == null) client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
               return client;
             }
-            // Nhat ky 20 dong gan nhat, xem trong "Xem trang thai"
-            void trace(String text) {
+            // Nhat ky 40 dong gan nhat, xem trong "Xem trang thai"
+            synchronized void trace(String text) {
               String[] old = prefs().getString("trace", "").split("\n");
               StringBuilder b = new StringBuilder();
-              for (int i = Math.max(0, old.length - 19); i < old.length; i++) if (!old[i].isEmpty()) b.append(old[i]).append('\n');
+              for (int i = Math.max(0, old.length - 39); i < old.length; i++) if (!old[i].isEmpty()) b.append(old[i]).append('\n');
               b.append(new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date())).append(' ').append(text);
               prefs().edit().putString("trace", b.toString()).apply();
             }
@@ -1990,6 +2037,7 @@ jobs:
               return root != null && pkg.contentEquals(String.valueOf(root.getPackageName())) && (root.getChildCount() > 0 || spent > 3000);
             }
             boolean showing(String pkg) {
+              stage = "hỏi Android app đang mở";
               AccessibilityNodeInfo root = getRootInActiveWindow();
               return root != null && pkg.contentEquals(String.valueOf(root.getPackageName()));
             }
@@ -1999,6 +2047,7 @@ jobs:
                 if (!showing(pkg)) { if (late) next.accept(null); else poll(id, pkg, ready, end, null, next); return; }
                 ocr(id, lines -> {
                   String now = null;
+                  stage = "xét trạng thái thẻ";
                   if (lines != null && ready.test(lines)) {
                     StringBuilder b = new StringBuilder();
                     for (Text.Line l : lines) if (NUM.matcher(l.getText()).find() || word(norm(l.getText())) >= 0) b.append(l.getText()).append('|');
@@ -2200,6 +2249,7 @@ jobs:
               return once;
             }
             void grab(int id, Consumer<Bitmap> reply) {
+              stage = "chụp màn hình";
               Consumer<Bitmap> next = guard(id, "Chụp màn hình", reply);
               takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                 public void onSuccess(ScreenshotResult r) {
@@ -2219,6 +2269,7 @@ jobs:
             // Doc anh goc va cac lop loc mau cung luc, gop ket qua theo dung thu tu uu tien
             static final float[] GRAY = {.45f, .88f, .17f, 0, -64,  .45f, .88f, .17f, 0, -64,  .45f, .88f, .17f, 0, -64,  0, 0, 0, 1, 0};
             void recognize(int id, Bitmap bmp, Consumer<List<Text.Line>> reply) {
+              stage = "đọc chữ OCR";
               Consumer<List<Text.Line>> next = guard(id, "Đọc chữ (OCR)", reply);
               int total = FILTERS.length + 1;
               List<List<Text.Line>> found = new ArrayList<>(Collections.nCopies(total, (List<Text.Line>) null));
