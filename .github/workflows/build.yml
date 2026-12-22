@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 91; versionName '9.1' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 92; versionName '9.2' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -1805,6 +1805,7 @@ jobs:
             final Set<Integer> todo = new HashSet<>();
             String front;
             String why = "";
+            boolean stuck; // thao tac chuyen trang khong sang duoc
             Map<String, Integer> survey; // lan dau sau khi bam Chay: mo moi app dich de xem trang thai
             Set<String> only; // khac null: chi thao tac cac thiet bi nay (vua sua lien ket)
             protected void onServiceConnected() {
@@ -2033,20 +2034,20 @@ jobs:
             void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) { look(id, pkg, refresh, next, 1, null); }
             void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next, int again, java.util.function.Predicate<List<Text.Line>> goal) {
               why = "";
+              stuck = false;
               Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
               if (open == null) { why = " (không mở được app)"; next.accept(null); return; }
               startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
               String steps = prefs().getString("steps:" + pkg, "");
               if (savedCards(pkg).length() > 0) trace("Mở " + pkg + ": " + (steps.isEmpty() ? "CHƯA CÓ thao tác đã lưu" : steps.split(";").length + " thao tác"));
               java.util.function.Predicate<List<Text.Line>> ready = goal != null ? goal : l -> loaded(pkg, l);
-              Runnable read = () -> until(id, pkg, ready, goal != null ? 8000 : 15000, lines -> {
-                org.json.JSONArray a = savedCards(pkg);
-                boolean first = false;
-                for (int n = 0; n < a.length(); n++) first |= a.optJSONObject(n).optInt("page") == 0;
-                if (goal == null && again > 0 && !steps.isEmpty() && first && (lines == null || !loaded(pkg, lines))) { look(id, pkg, refresh, next, again - 1, goal); return; }
+              Runnable read = () -> {
+                if (stuck && again > 0 && goal == null) { trace("Mở lại app vì chưa sang được trang"); look(id, pkg, refresh, next, again - 1, goal); return; }
+                until(id, pkg, ready, goal != null ? 8000 : 15000, lines -> {
                 if (lines == null && why.isEmpty()) why = " (app không ở trên màn hình)";
                 next.accept(lines);
-              });
+                });
+              };
               if (!steps.isEmpty() && steps.split(";")[0].split(",").length > 6) later(id, 800, () -> play(id, pkg, steps.split(";"), 0, read));
               else if (!steps.isEmpty()) settle(id, pkg, null, null, 6000, 4, 25000, () -> play(id, pkg, steps.split(";"), 0, read));
               else if (!refresh) read.run();
@@ -2315,9 +2316,9 @@ jobs:
                   Runnable go = () -> play(id, pkg, steps, i + 1, end);
                   if (there) { trace("Đã sang trang sau thao tác " + (i + 1)); go.run(); return; }
                   // nut vua bam van con nguyen sau 5 giay: lan bam truoc khong an, bam lai
-                  if (spent >= 5000 && attempt < 3 && showing(pkg) && visible(shot, steps[i].split(","))) press(id, pkg, steps, i, end, attempt + 1);
+                  if (spent >= 3000 && attempt < 5 && showing(pkg) && visible(shot, steps[i].split(","))) press(id, pkg, steps, i, end, attempt + 1);
                   else if (spent < 20000) arrive(id, pkg, steps, i, end, attempt, before, t0);
-                  else { trace("Thao tác " + (i + 1) + ": không sang trang"); why = " (bấm thao tác " + (i + 1) + "/" + steps.length + " nhưng không sang trang)"; go.run(); }
+                  else { trace("Thao tác " + (i + 1) + ": không sang trang"); why = " (bấm thao tác " + (i + 1) + "/" + steps.length + " nhưng không sang trang)"; stuck = true; end.run(); }
                 };
                 if (!last) {
                   String[] nx = steps[i + 1].split(",");
@@ -3698,7 +3699,9 @@ jobs:
               survey = null;
               String at = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
               prefs().edit().putString("result", at + s).apply();
-              Intent old = wasOff || front == null ? null : getPackageManager().getLaunchIntentForPackage(front);
+              // app nguon / app dich thi dong han ve man hinh chinh, khong mo lai
+              Intent old = wasOff || front == null || savedCards(front).length() > 0 ? null : getPackageManager().getLaunchIntentForPackage(front);
+              trace(old == null ? "Xong, về màn hình chính" : "Xong, trở lại " + front);
               if (old != null) startActivity(old.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
               else performGlobalAction(GLOBAL_ACTION_HOME);
               later(id, 1500, () -> {
