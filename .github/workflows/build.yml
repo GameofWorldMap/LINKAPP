@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 92; versionName '9.2' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 94; versionName '9.4' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -2012,6 +2012,22 @@ jobs:
             void until(int id, String pkg, java.util.function.Predicate<List<Text.Line>> ready, int max, Consumer<List<Text.Line>> next) {
               poll(id, pkg, ready, System.currentTimeMillis() + max, null, next);
             }
+            // Ket qua doc 1 the tren 1 anh; null = chua doc duoc
+            String reading(List<Text.Line> lines, org.json.JSONObject c) {
+              String name = c.optString("name"), unit = c.optString("unit");
+              if (c.has("spec")) {
+                List<List<Text.Line>> one = new ArrayList<>();
+                one.add(lines);
+                double v = value(one, c);
+                return Double.isNaN(v) || unit.equals("icon") && v != 1 ? null : String.valueOf(v);
+              }
+              if (unit.isEmpty()) {
+                Rect r = device(lines, name);
+                return r == null ? null : String.valueOf(state(lines, r));
+              }
+              double v = value(lines, name, unit);
+              return Double.isNaN(v) ? null : String.valueOf(v);
+            }
             boolean loaded(String pkg, List<Text.Line> lines) {
               org.json.JSONArray a = savedCards(pkg);
               int need = 0;
@@ -2019,16 +2035,40 @@ jobs:
                 org.json.JSONObject c = a.optJSONObject(i);
                 if (c.optInt("page") != 0) continue;
                 need++;
-                String name = c.optString("name"), unit = c.optString("unit");
-                if (c.has("spec")) {
-                  List<List<Text.Line>> one = new ArrayList<>();
-                  one.add(lines);
-                  double v = value(one, c);
-                  if (Double.isNaN(v) || unit.equals("icon") && v != 1) return false;
-                }
-                else if (unit.isEmpty() ? device(lines, name) == null : Double.isNaN(value(lines, name, unit))) return false;
+                if (reading(lines, c) == null) return false;
               }
               return need > 0;
+            }
+            // Moi the la 1 tien trinh rieng: 2 lan doc CUNG 1 ANH khop nhau thi chot, the lech/thieu moi chup lai
+            void gather(int id, String pkg, long end, Set<Integer> done, List<Shot> kept, Consumer<List<Text.Line>> next) {
+              later(id, 350, () -> {
+                boolean late = System.currentTimeMillis() >= end;
+                if (!showing(pkg)) { if (late) next.accept(null); else gather(id, pkg, end, done, kept, next); return; }
+                grab(id, bmp -> {
+                  if (bmp == null) { if (late) next.accept(null); else gather(id, pkg, end, done, kept, next); return; }
+                  recognize(id, bmp, false, lines -> recognize(id, bmp, true, again -> {
+                  org.json.JSONArray a = savedCards(pkg);
+                  int need = 0;
+                  boolean fixed = false;
+                  StringBuilder missing = new StringBuilder();
+                  for (int i = 0; i < a.length(); i++) {
+                    org.json.JSONObject c = a.optJSONObject(i);
+                    if (c.optInt("page") != 0) continue;
+                    need++;
+                    if (done.contains(i)) continue;
+                    String now = lines == null ? null : reading(lines, c);
+                    if (now != null && again != null && now.equals(reading(again, c))) { done.add(i); fixed = true; continue; }
+                    missing.append(' ').append(c.optString("name"));
+                  }
+                  if (fixed && lines instanceof Shot) kept.add((Shot) lines);
+                  if (done.size() < need && !late) { gather(id, pkg, end, done, kept, next); return; }
+                  trace(done.size() >= need ? "Đã đọc đủ " + need + " thẻ" : "Hết giờ, còn thiếu:" + missing);
+                  // the da chot ma anh cuoi doc hut thi lay lai tu anh luc chot
+                  if (lines instanceof Shot) for (Shot k : kept) if (k != lines) ((Shot) lines).backup.add(k);
+                  next.accept(lines);
+                  }));
+                });
+              });
             }
             // Mo app, doi, chup va OCR. next nhan null neu loi.
             void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) { look(id, pkg, refresh, next, 1, null); }
@@ -2043,10 +2083,15 @@ jobs:
               java.util.function.Predicate<List<Text.Line>> ready = goal != null ? goal : l -> loaded(pkg, l);
               Runnable read = () -> {
                 if (stuck && again > 0 && goal == null) { trace("Mở lại app vì chưa sang được trang"); look(id, pkg, refresh, next, again - 1, goal); return; }
-                until(id, pkg, ready, goal != null ? 8000 : 15000, lines -> {
+                Consumer<List<Text.Line>> result = lines -> {
                 if (lines == null && why.isEmpty()) why = " (app không ở trên màn hình)";
                 next.accept(lines);
-                });
+                };
+                org.json.JSONArray a = savedCards(pkg);
+                boolean front = false;
+                for (int n = 0; n < a.length(); n++) front |= a.optJSONObject(n).optInt("page") == 0;
+                if (goal == null && front) gather(id, pkg, System.currentTimeMillis() + 15000, new HashSet<>(), new ArrayList<>(), result);
+                else until(id, pkg, ready, goal != null ? 8000 : 15000, result);
               };
               if (!steps.isEmpty() && steps.split(";")[0].split(",").length > 6) later(id, 800, () -> play(id, pkg, steps.split(";"), 0, read));
               else if (!steps.isEmpty()) settle(id, pkg, null, null, 6000, 4, 25000, () -> play(id, pkg, steps.split(";"), 0, read));
@@ -2082,7 +2127,9 @@ jobs:
                 {4, 0, 0, 0, -765,  0, 4, 0, 0, -765,  0, 0, 4, 0, -765,  0, 0, 0, 1, 0},
                 {-.3f, -.59f, -.11f, 0, 255,  -.3f, -.59f, -.11f, 0, 255,  -.3f, -.59f, -.11f, 0, 255,  0, 0, 0, 1, 0}};
             // Doc anh goc va cac lop loc mau cung luc, gop ket qua theo dung thu tu uu tien
-            void recognize(int id, Bitmap bmp, Consumer<List<Text.Line>> next) {
+            void recognize(int id, Bitmap bmp, Consumer<List<Text.Line>> next) { recognize(id, bmp, false, next); }
+            static final float[] GRAY = {.45f, .88f, .17f, 0, -64,  .45f, .88f, .17f, 0, -64,  .45f, .88f, .17f, 0, -64,  0, 0, 0, 1, 0};
+            void recognize(int id, Bitmap bmp, boolean second, Consumer<List<Text.Line>> next) {
               int total = FILTERS.length + 1;
               List<List<Text.Line>> found = new ArrayList<>(Collections.nCopies(total, (List<Text.Line>) null));
               int[] pending = {total};
@@ -2090,10 +2137,10 @@ jobs:
               for (int n = 0; n < total; n++) {
                 final int slot = n;
                 Bitmap input = bmp;
-                if (slot > 0) {
+                if (slot > 0 || second) {
                   input = Bitmap.createBitmap(bmp.getWidth(), bmp.getHeight(), Bitmap.Config.ARGB_8888);
                   Paint paint = new Paint();
-                  paint.setColorFilter(new ColorMatrixColorFilter(FILTERS[slot - 1]));
+                  paint.setColorFilter(new ColorMatrixColorFilter(slot == 0 ? GRAY : FILTERS[slot - 1]));
                   new Canvas(input).drawBitmap(bmp, 0, 0, paint);
                 }
                 reader().process(InputImage.fromBitmap(input, 0))
@@ -2113,7 +2160,7 @@ jobs:
                     });
               }
             }
-            static class Shot extends ArrayList<Text.Line> { Bitmap bmp; }
+            static class Shot extends ArrayList<Text.Line> { Bitmap bmp; final List<Shot> backup = new ArrayList<>(); }
             static List<Text.Line> merge(List<List<Text.Line>> found) {
               List<Text.Line> lines = new ArrayList<>(found.get(0));
               for (int n = 1; n < found.size(); n++) {
@@ -3240,6 +3287,17 @@ jobs:
                             return r.optString("op").equals(">=") ? v >= r.optDouble("val") : v <= r.optDouble("val");
               }
               static double value(List<List<Text.Line>> got, org.json.JSONObject r) {
+                double v = raw(got, r);
+                if (!Double.isNaN(v) || got.isEmpty() || !(got.get(0) instanceof Shot)) return v;
+                for (Shot k : ((Shot) got.get(0)).backup) {
+                  List<List<Text.Line>> other = new ArrayList<>(got);
+                  other.set(0, k);
+                  v = raw(other, r);
+                  if (!Double.isNaN(v)) break;
+                }
+                return v;
+              }
+              static double raw(List<List<Text.Line>> got, org.json.JSONObject r) {
                 if (r.has("spec")) {
                   if (got.isEmpty() || r.optInt("page") >= got.size() || Double.isNaN(fresh(got.get(0)))) return Double.NaN;
                   List<Text.Line> page = got.get(r.optInt("page"));
