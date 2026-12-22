@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 96; versionName '9.6' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 97; versionName '9.7' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -498,7 +498,7 @@ jobs:
                 v.setTextSize(14);
                 if (head) v.setTypeface(null, android.graphics.Typeface.BOLD);
                 cellBg(v, head ? (space() ? 0xFF0E3A50 : 0xFFCFD8DC) : 0x00000000);
-                row.addView(v);
+                row.addView(v, new TableRow.LayoutParams(-2, -1));
               }
               tb.addView(row);
             }
@@ -2192,7 +2192,14 @@ jobs:
             void ocr(int id, Consumer<List<Text.Line>> next) {
               grab(id, bmp -> { if (bmp == null) next.accept(null); else recognize(id, bmp, next); });
             }
-            void grab(int id, Consumer<Bitmap> next) {
+            <T> Consumer<T> guard(int id, String what, Consumer<T> next) {
+              boolean[] done = {false};
+              Consumer<T> once = x -> { if (!done[0]) { done[0] = true; next.accept(x); } };
+              later(id, 8000, () -> { if (!done[0]) { trace(what + " không phản hồi sau 8 giây"); once.accept(null); } });
+              return once;
+            }
+            void grab(int id, Consumer<Bitmap> reply) {
+              Consumer<Bitmap> next = guard(id, "Chụp màn hình", reply);
               takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                 public void onSuccess(ScreenshotResult r) {
                   Bitmap bmp = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace()).copy(Bitmap.Config.ARGB_8888, false);
@@ -2210,7 +2217,8 @@ jobs:
                 {-.3f, -.59f, -.11f, 0, 255,  -.3f, -.59f, -.11f, 0, 255,  -.3f, -.59f, -.11f, 0, 255,  0, 0, 0, 1, 0}};
             // Doc anh goc va cac lop loc mau cung luc, gop ket qua theo dung thu tu uu tien
             static final float[] GRAY = {.45f, .88f, .17f, 0, -64,  .45f, .88f, .17f, 0, -64,  .45f, .88f, .17f, 0, -64,  0, 0, 0, 1, 0};
-            void recognize(int id, Bitmap bmp, Consumer<List<Text.Line>> next) {
+            void recognize(int id, Bitmap bmp, Consumer<List<Text.Line>> reply) {
+              Consumer<List<Text.Line>> next = guard(id, "Đọc chữ (OCR)", reply);
               int total = FILTERS.length + 1;
               List<List<Text.Line>> found = new ArrayList<>(Collections.nCopies(total, (List<Text.Line>) null));
               int[] pending = {total};
@@ -3679,99 +3687,168 @@ jobs:
             String openPkg;
               int openPage;
               // App dich dang mo san thi thao tac tiep, khong mo lai; chi mo khi can
-              void reuse(int id, String pkg, String dev, int page, Consumer<List<Text.Line>> next) {
-                Runnable fresh = () -> {
-                  openPkg = pkg;
-                  openPage = page;
-                  seek(id, pkg, page, l -> {
-                    Rect r = device(l, dev);
-                    return r != null && sense(l, r, pkg + "|" + dev) >= 0;
-                  }, next);
-                };
-                if (!pkg.equals(openPkg) || page < openPage || !showing(pkg)) { fresh.run(); return; }
-                int more = page - openPage;
+            // Mot the can xem / bat tat trong lo
+            static class Job {
+              String k, dev;
+              int w, delay, now, x, y;
+              boolean control, icon;
+            }
+            // Mo app (hoac dung app dang mo), doc 1 lan cho moi the cung trang
+            void reuse(int id, String pkg, List<Job> jobs, int page, Consumer<List<Text.Line>> next) {
+              Runnable fresh = () -> {
+                openPkg = pkg;
                 openPage = page;
-                down(id, more, () -> ocr(id, lines -> {
-                  // Khong con thay the (app da chuyen man hinh): mo lai 1 lan
-                  if (device(lines, dev) == null) fresh.run();
-                  else next.accept(lines);
-                }));
-              }
-              void act(int id, List<Map.Entry<String, int[]>> list, int i, StringBuilder log, long wait) {
-              if (i == list.size()) { finish(id, log.toString(), wait); return; }
-              String k = list.get(i).getKey();
-              int raw = list.get(i).getValue()[0], w = raw == 2 ? 0 : raw, delay = list.get(i).getValue()[1];
-              boolean mine = prefs().getBoolean("mine:" + k, false);
-              int page = list.get(i).getValue()[2];
-              Runnable next = () -> act(id, list, i + 1, log, wait);
-              boolean control = raw == 1 || raw == 2 || (raw == 0 && mine);
-              boolean view = survey != null && survey.containsKey(k);
-              if (!control && !view) { next.run(); return; }
-              if (w == 0 && prefs().getInt("seen:" + k, -1) == w && System.currentTimeMillis() - prefs().getLong("seenAt:" + k, 0) < 30 * 60000) { next.run(); return; }
-              String pkg = k.substring(0, k.indexOf('|')), dev = k.substring(k.indexOf('|') + 1);
-              reuse(id, pkg, dev, page, lines -> {
-                Rect r = device(lines, dev);
-                int now = sense(lines, r, k);
-                log.append('\n').append(dev).append(": ");
-                
-                if (!control) { // chi xem, khong bam
-                  if (now >= 0 && showing(pkg)) {
-                    if (now == 0) off(k);
-                    seen(k, now);
+                seek(id, pkg, page, l -> {
+                  for (Job j : jobs) {
+                    Rect r = device(l, j.dev);
+                    if (r == null || sense(l, r, j.k) < 0) return false;
                   }
-                  log.append(now == 1 ? "đang bật" : now == 0 ? "đang tắt" : "chưa rõ trạng thái");
-                  next.run();
-                  return;
-                }
-                if (now < 0 || !showing(pkg)) { boolean offline = false;
-              if (r != null) for (Text.Line l : lines) {
-                Rect c = l.getBoundingBox();
-                offline |= c != null && c.centerY() > r.centerY() && c.centerY() - r.centerY() <= r.height() * 3
-                    && Math.abs(c.left - r.left) <= r.height() * 2 && norm(l.getText()).contains("mat ket noi");
+                  return true;
+                }, next);
+              };
+              if (!pkg.equals(openPkg) || page < openPage || !showing(pkg)) { fresh.run(); return; }
+              int more = page - openPage;
+              openPage = page;
+              down(id, more, () -> ocr(id, lines -> {
+                for (Job j : jobs) if (device(lines, j.dev) != null) { next.accept(lines); return; }
+                fresh.run();
+              }));
+            }
+            // Lay ca lo: cac the cung app, cung trang; doc chung, bam lien tiep, kiem tra chung
+            void act(int id, List<Map.Entry<String, int[]>> list, int i, StringBuilder log, long wait) {
+              List<Job> jobs = new ArrayList<>();
+              String pkg = null;
+              int page = 0, n = i;
+              for (; n < list.size(); n++) {
+                String k = list.get(n).getKey();
+                int[] val = list.get(n).getValue();
+                int raw = val[0], w = raw == 2 ? 0 : raw;
+                boolean control = raw == 1 || raw == 2 || (raw == 0 && prefs().getBoolean("mine:" + k, false));
+                if (!control && !(survey != null && survey.containsKey(k))) continue;
+                if (w == 0 && prefs().getInt("seen:" + k, -1) == w && System.currentTimeMillis() - prefs().getLong("seenAt:" + k, 0) < 30 * 60000) continue;
+                String app = k.substring(0, k.indexOf('|'));
+                if (pkg == null) { pkg = app; page = val[2]; }
+                else if (!pkg.equals(app) || page != val[2]) break;
+                Job j = new Job();
+                j.k = k;
+                j.dev = k.substring(k.indexOf('|') + 1);
+                j.w = w;
+                j.delay = val[1];
+                j.control = control;
+                jobs.add(j);
               }
-              log.append(offline ? "thiết bị MẤT KẾT NỐI, kiểm tra điện và Wi-Fi" : r == null ? "không thấy TÊN trên màn hình, KIỂM TRA!" : "thấy tên nhưng không thấy chữ Đang bật/tắt, KIỂM TRA!"); next.run(); return; }
-                if (now == w) {
-                  if (w == 0) off(k);
-                  seen(k, w);
-                  log.append(w == 1 ? "đang bật" : "đang tắt");
-                  next.run();
-                  return;
+              if (jobs.isEmpty()) { finish(id, log.toString(), wait); return; }
+              final int end = n;
+              final String app = pkg;
+              Runnable next = () -> act(id, list, end, log, wait);
+              trace("Đọc " + jobs.size() + " thẻ của " + app);
+              reuse(id, app, jobs, page, lines -> {
+                List<Job> taps = new ArrayList<>();
+                for (Job j : jobs) {
+                  Rect r = device(lines, j.dev);
+                  j.now = sense(lines, r, j.k);
+                  if (!j.control) { // chi xem
+                    if (j.now >= 0 && showing(app)) {
+                      if (j.now == 0) off(j.k);
+                      seen(j.k, j.now);
+                    }
+                    log.append('\n').append(j.dev).append(": ").append(j.now == 1 ? "đang bật" : j.now == 0 ? "đang tắt" : "chưa rõ trạng thái");
+                  } else if (j.now < 0 || !showing(app)) {
+                    boolean offline = false;
+                    if (r != null) for (Text.Line l : lines) {
+                      Rect c = l.getBoundingBox();
+                      offline |= c != null && c.centerY() > r.centerY() && c.centerY() - r.centerY() <= r.height() * 3
+                          && Math.abs(c.left - r.left) <= r.height() * 2 && norm(l.getText()).contains("mat ket noi");
+                    }
+                    log.append('\n').append(j.dev).append(": ").append(offline ? "thiết bị MẤT KẾT NỐI, kiểm tra điện và Wi-Fi"
+                        : r == null ? "không thấy TÊN trên màn hình, KIỂM TRA!" : "thấy tên nhưng không thấy chữ Đang bật/tắt, KIỂM TRA!");
+                  } else if (j.now == j.w) {
+                    if (j.w == 0) off(j.k);
+                    seen(j.k, j.w);
+                    log.append('\n').append(j.dev).append(": ").append(j.w == 1 ? "đang bật" : "đang tắt");
+                  } else {
+                    aim(lines, r, j);
+                    taps.add(j);
+                  }
                 }
-                boolean small = false;
-                for (Text.Line l : lines) {
-                  Rect c = l.getBoundingBox();
-                  String n = norm(l.getText()).trim();
-                  small |= c != null && (n.equals("on") || n.equals("off") || n.equals("0ff")) && c.centerY() > r.centerY()
-                      && c.centerY() - r.centerY() <= r.height() * 3 && Math.abs(c.centerX() - r.centerX()) <= r.height() * 2;
-                }
-                final boolean icon = small;
-                prefs().edit().remove("seen:" + k).apply();
-                if (w == 1) prefs().edit().putBoolean("mine:" + k, true).putLong("since:" + k, System.currentTimeMillis()).apply();
-                Path p = new Path();
-                String[] at = prefs().getString("tap:" + k, "0,0").split(",");
-              p.moveTo(r.centerX() + Integer.parseInt(at[0]), r.centerY() + Integer.parseInt(at[1]) - (icon && !prefs().contains("tap:" + k) ? r.height() * 2 : 0));
-                gesture(p, 80);
-            until(id, pkg, l -> sense(l, device(l, dev), k) == w, 6000, after -> {
-              Rect name = device(after, dev);
-              int result = sense(after, name, k);
-              Rect label = null;
-              if (result == now && after != null && name != null && !prefs().contains("tap:" + k) && !icon)
-                for (Text.Line l : after) {
-                  Rect c = l.getBoundingBox();
-                  String n = norm(l.getText());
-                  if (c != null && c.centerY() > name.centerY() && c.centerY() - name.centerY() <= name.height() * 3
-                      && (Math.abs(c.left - name.left) <= name.height() * 2 || Math.abs(c.centerX() - name.centerX()) <= name.height() * 2) && word(n) >= 0) label = c;
-                }
-              if (label == null || !showing(pkg)) { confirm(k, w, result == w, log); later(id, w == 1 && i + 1 < list.size() ? delay * 1000 : 0, next); return; }
-              // Trang thai chac chan chua doi: bam them mot lan vao chu trang thai cua chinh the do
-              Path q = new Path();
-              q.moveTo(label.centerX(), label.centerY());
-              gesture(q, 80);
-              until(id, pkg, l -> sense(l, device(l, dev), k) == w, 6000, again2 -> {
-                confirm(k, w, sense(again2, device(again2, dev), k) == w, log);
-                later(id, w == 1 && i + 1 < list.size() ? delay * 1000 : 0, next);
+                if (taps.isEmpty()) { next.run(); return; }
+                int[] before = lastShot == null ? null : thumb(lastShot);
+                tapAll(id, app, taps, 0, before, () -> check(id, app, taps, log, next));
               });
-            });
+            }
+            // Vi tri bam cua 1 the
+            void aim(List<Text.Line> lines, Rect r, Job j) {
+              boolean small = false;
+              for (Text.Line l : lines) {
+                Rect c = l.getBoundingBox();
+                String t = norm(l.getText()).trim();
+                small |= c != null && (t.equals("on") || t.equals("off") || t.equals("0ff")) && c.centerY() > r.centerY()
+                    && c.centerY() - r.centerY() <= r.height() * 3 && Math.abs(c.centerX() - r.centerX()) <= r.height() * 2;
+              }
+              j.icon = small;
+              String[] at = prefs().getString("tap:" + j.k, "0,0").split(",");
+              j.x = r.centerX() + Integer.parseInt(at[0]);
+              j.y = r.centerY() + Integer.parseInt(at[1]) - (small && !prefs().contains("tap:" + j.k) ? r.height() * 2 : 0);
+            }
+            void tapAll(int id, String pkg, List<Job> taps, int i, int[] before, Runnable end) {
+              if (i >= taps.size() || !showing(pkg)) { end.run(); return; }
+              Job j = taps.get(i);
+              // 2 the tro cung 1 nut thi chi bam 1 lan (bam 2 lan se dao lai)
+              for (int p = 0; p < i; p++)
+                if (Math.hypot(taps.get(p).x - j.x, taps.get(p).y - j.y) < 30) { tapAll(id, pkg, taps, i + 1, before, end); return; }
+              prefs().edit().remove("seen:" + j.k).apply();
+              if (j.w == 1) prefs().edit().putBoolean("mine:" + j.k, true).putLong("since:" + j.k, System.currentTimeMillis()).apply();
+              Path p = new Path();
+              p.moveTo(j.x, j.y);
+              trace("Bấm " + (j.w == 1 ? "BẬT " : "TẮT ") + j.dev);
+              gesture(p, 80);
+              if (i + 1 >= taps.size()) { later(id, 500, end); return; }
+              int gap = j.w == 1 ? Math.max(500, j.delay * 1000) : 500;
+              later(id, gap, () -> grab(id, shot -> {
+                // man hinh doi nhieu (app nhay trang, hien hop thoai): khong bam mu, doc lai vi tri
+                if (shot == null || before == null || moved(thumb(shot), before) < .2) { tapAll(id, pkg, taps, i + 1, before, end); return; }
+                recognize(id, shot, lines -> {
+                  Job k = taps.get(i + 1);
+                  Rect r = lines == null ? null : device(lines, k.dev);
+                  if (r == null) { end.run(); return; }
+                  for (Job rest : taps.subList(i + 1, taps.size())) {
+                    Rect at = device(lines, rest.dev);
+                    if (at != null) aim(lines, at, rest);
+                  }
+                  tapAll(id, pkg, taps, i + 1, thumb(shot), end);
+                });
+              }));
+            }
+            boolean all(List<Text.Line> lines, List<Job> taps) {
+              for (Job j : taps) if (sense(lines, device(lines, j.dev), j.k) != j.w) return false;
+              return true;
+            }
+            void check(int id, String pkg, List<Job> taps, StringBuilder log, Runnable next) {
+              until(id, pkg, l -> all(l, taps), 6000, after -> {
+                List<Job> again = new ArrayList<>();
+                for (Job j : taps) {
+                  Rect name = device(after, j.dev);
+                  int result = sense(after, name, j.k);
+                  Rect label = null;
+                  // trang thai chac chan chua doi: bam them 1 lan vao chu trang thai cua chinh the do
+                  if (result == j.now && after != null && name != null && !prefs().contains("tap:" + j.k) && !j.icon)
+                    for (Text.Line l : after) {
+                      Rect c = l.getBoundingBox();
+                      if (c != null && c.centerY() > name.centerY() && c.centerY() - name.centerY() <= name.height() * 3
+                          && (Math.abs(c.left - name.left) <= name.height() * 2 || Math.abs(c.centerX() - name.centerX()) <= name.height() * 2)
+                          && word(norm(l.getText())) >= 0) label = c;
+                    }
+                  if (label == null || !showing(pkg)) { log.append('\n').append(j.dev).append(": "); confirm(j.k, j.w, result == j.w, log); }
+                  else { j.x = label.centerX(); j.y = label.centerY(); again.add(j); }
+                }
+                if (again.isEmpty()) { next.run(); return; }
+                tapAll(id, pkg, again, 0, null, () -> until(id, pkg, l -> all(l, again), 6000, last -> {
+                  for (Job j : again) {
+                    log.append('\n').append(j.dev).append(": ");
+                    confirm(j.k, j.w, sense(last, device(last, j.dev), j.k) == j.w, log);
+                  }
+                  next.run();
+                }));
               });
             }
             void confirm(String k, int w, boolean ok, StringBuilder log) {
