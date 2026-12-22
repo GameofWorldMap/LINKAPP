@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 94; versionName '9.4' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 96; versionName '9.6' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -435,10 +435,6 @@ jobs:
               try { vals = new JSONObject(prefs().getString("vals:" + g.optString("gid"), "{}")); }
               catch (JSONException e) { vals = new JSONObject(); }
               TableLayout tb = new TableLayout(this);
-              tb.setColumnShrinkable(0, true);
-              tb.setColumnShrinkable(1, true);
-              tb.setColumnShrinkable(2, true);
-              tb.setColumnStretchable(2, true);
               box.addView(tb);
               line(tb, "THẺ", "GIÁ TRỊ", "LIÊN KẾT");
               JSONArray src = sources(g), rules = g.optJSONArray("rules"), t = g.optJSONArray("targets");
@@ -491,9 +487,13 @@ jobs:
             void line(TableLayout tb, String a, String b, String c) {
               TableRow row = new TableRow(this);
               boolean head = a.equals("THẺ");
+              // chia co dinh be ngang cho 3 cot de chu dai khong bop cot khac
+              int wide = (int) (getResources().getDisplayMetrics().widthPixels * 0.82f), col = 0;
               for (String x : new String[] {a, b, c}) {
                 TextView v = new TextView(this);
                 v.setText(x);
+                v.setWidth((int) (wide * (col == 0 ? .34f : col == 1 ? .26f : .40f)));
+                col++;
                 v.setPadding(14, 12, 14, 12);
                 v.setTextSize(14);
                 if (head) v.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -2039,34 +2039,116 @@ jobs:
               }
               return need > 0;
             }
-            // Moi the la 1 tien trinh rieng: 2 lan doc CUNG 1 ANH khop nhau thi chot, the lech/thieu moi chup lai
-            void gather(int id, String pkg, long end, Set<Integer> done, List<Shot> kept, Consumer<List<Text.Line>> next) {
-              later(id, 350, () -> {
-                boolean late = System.currentTimeMillis() >= end;
-                if (!showing(pkg)) { if (late) next.accept(null); else gather(id, pkg, end, done, kept, next); return; }
-                grab(id, bmp -> {
-                  if (bmp == null) { if (late) next.accept(null); else gather(id, pkg, end, done, kept, next); return; }
-                  recognize(id, bmp, false, lines -> recognize(id, bmp, true, again -> {
-                  org.json.JSONArray a = savedCards(pkg);
-                  int need = 0;
-                  boolean fixed = false;
-                  StringBuilder missing = new StringBuilder();
-                  for (int i = 0; i < a.length(); i++) {
-                    org.json.JSONObject c = a.optJSONObject(i);
-                    if (c.optInt("page") != 0) continue;
-                    need++;
-                    if (done.contains(i)) continue;
-                    String now = lines == null ? null : reading(lines, c);
-                    if (now != null && again != null && now.equals(reading(again, c))) { done.add(i); fixed = true; continue; }
-                    missing.append(' ').append(c.optString("name"));
+            // Lan doc 2 cua CUNG anh: thay lop goc bang ban xam tang tuong phan
+            void reread(int id, Shot first, Consumer<Shot> next) {
+              Bitmap gray = Bitmap.createBitmap(first.bmp.getWidth(), first.bmp.getHeight(), Bitmap.Config.ARGB_8888);
+              Paint paint = new Paint();
+              paint.setColorFilter(new ColorMatrixColorFilter(GRAY));
+              new Canvas(gray).drawBitmap(first.bmp, 0, 0, paint);
+              reader().process(InputImage.fromBitmap(gray, 0)).addOnCompleteListener(task -> {
+                if (id != run) return;
+                List<Text.Line> part = new ArrayList<>();
+                if (task.isSuccessful()) for (Text.TextBlock b : task.getResult().getTextBlocks()) part.addAll(b.getLines());
+                List<List<Text.Line>> found = new ArrayList<>(first.parts);
+                found.set(0, part);
+                Shot shot = new Shot();
+                shot.bmp = first.bmp;
+                shot.addAll(merge(found));
+                next.accept(shot);
+              });
+            }
+            // The so ma doc ca man hinh khong ra: cat rieng khung the, phong to 2 lan roi doc lai
+            void zoom(int id, Shot shot, List<org.json.JSONObject> cards, int i, Runnable end) {
+              if (i >= cards.size()) { end.run(); return; }
+              org.json.JSONObject c = cards.get(i);
+              Runnable next = () -> zoom(id, shot, cards, i + 1, end);
+              String key = Reader.zoomKey(c);
+              if (key == null) { next.run(); return; }
+              try {
+                org.json.JSONObject s = new org.json.JSONObject(c.optString("spec"));
+                Rect at = area(shot, s);
+                if (at == null) at = Rect.unflattenFromString(s.optString("box"));
+                Rect in = new Rect(at);
+                in.inset(-48, -48);
+                if (!in.intersect(0, 0, shot.bmp.getWidth(), shot.bmp.getHeight())) { next.run(); return; }
+                Bitmap big = Bitmap.createScaledBitmap(Bitmap.createBitmap(shot.bmp, in.left, in.top, in.width(), in.height()), in.width() * 2, in.height() * 2, true);
+                Rect box = new Rect((at.left - in.left) * 2, (at.top - in.top) * 2, (at.right - in.left) * 2, (at.bottom - in.top) * 2);
+                box.inset(-32, -32);
+                s.put("rx", s.optInt("rx") * 2 + 32).put("ry", s.optInt("ry") * 2 + 32).put("box", box.flattenToString()).put("anchor", "").put("sig", "");
+                reader().process(InputImage.fromBitmap(big, 0)).addOnCompleteListener(task -> {
+                  if (id != run) return;
+                  if (task.isSuccessful()) {
+                    List<Text.Line> part = new ArrayList<>();
+                    for (Text.TextBlock b : task.getResult().getTextBlocks()) part.addAll(b.getLines());
+                    double v = region(part, s, c.optString("unit"));
+                    if (!Double.isNaN(v)) shot.zoomed.put(key, v);
                   }
-                  if (fixed && lines instanceof Shot) kept.add((Shot) lines);
-                  if (done.size() < need && !late) { gather(id, pkg, end, done, kept, next); return; }
-                  trace(done.size() >= need ? "Đã đọc đủ " + need + " thẻ" : "Hết giờ, còn thiếu:" + missing);
-                  // the da chot ma anh cuoi doc hut thi lay lai tu anh luc chot
-                  if (lines instanceof Shot) for (Shot k : kept) if (k != lines) ((Shot) lines).backup.add(k);
-                  next.accept(lines);
-                  }));
+                  next.run();
+                });
+              } catch (org.json.JSONException e) { next.run(); }
+            }
+            // Chu doc duoc quanh khung the, ghi vao nhat ky khi that bai
+            String around(Shot shot, org.json.JSONObject c) {
+              try {
+                org.json.JSONObject s = new org.json.JSONObject(c.optString("spec"));
+                Rect b = area(shot, s);
+                if (b == null) return "không thấy chữ neo \"" + s.optString("anchor") + "\" hay mẫu hình";
+                b.inset(-48, -48);
+                StringBuilder t = new StringBuilder("trong khung đọc được:");
+                for (Text.Line l : shot) {
+                  Rect a = l.getBoundingBox();
+                  if (a != null && b.contains(a.centerX(), a.centerY())) t.append(" [").append(l.getText()).append(']');
+                }
+                return t.length() > 160 ? t.substring(0, 160) : t.toString();
+              } catch (org.json.JSONException e) { return ""; }
+            }
+            // Moi the la 1 tien trinh rieng. 2 lan doc cung anh khop nhau: chot ngay.
+            // Lech/thieu: chup lai, tu luot 2 nhan ket qua cua lan doc nao doc duoc, ca 2 deu hut thi phong to
+            void gather(int id, String pkg, long end, int round, Set<Integer> done, List<Shot> kept, Consumer<List<Text.Line>> next) {
+              later(id, 350, () -> {
+                // du chay cham van phai du 3 luot moi duoc bo cuoc
+                boolean late = System.currentTimeMillis() >= end && round >= 3;
+                boolean giveUp = System.currentTimeMillis() >= end + 20000;
+                if (!showing(pkg)) { if (late || giveUp) next.accept(null); else gather(id, pkg, end, round, done, kept, next); return; }
+                grab(id, bmp -> {
+                  if (bmp == null) { if (late || giveUp) next.accept(null); else gather(id, pkg, end, round, done, kept, next); return; }
+                  recognize(id, bmp, lines -> {
+                    if (lines == null) { if (late || giveUp) next.accept(null); else gather(id, pkg, end, round + 1, done, kept, next); return; }
+                    Shot one = (Shot) lines;
+                    reread(id, one, two -> {
+                      org.json.JSONArray a = savedCards(pkg);
+                      List<org.json.JSONObject> hard = new ArrayList<>();
+                      for (int i = 0; i < a.length(); i++) {
+                        org.json.JSONObject c = a.optJSONObject(i);
+                        if (c.optInt("page") != 0 || done.contains(i)) continue;
+                        String x = reading(one, c), y = reading(two, c);
+                        if (x != null && x.equals(y) || round >= 1 && x != null) { done.add(i); kept.add(one); }
+                        else if (round >= 1 && y != null) { done.add(i); kept.add(two); }
+                        else if (round >= 1 && c.has("spec")) hard.add(c);
+                      }
+                      zoom(id, one, hard, 0, () -> {
+                        int need = 0;
+                        StringBuilder missing = new StringBuilder();
+                        for (int i = 0; i < a.length(); i++) {
+                          org.json.JSONObject c = a.optJSONObject(i);
+                          if (c.optInt("page") != 0) continue;
+                          need++;
+                          if (done.contains(i)) continue;
+                          if (hard.contains(c) && reading(one, c) != null) { done.add(i); kept.add(one); continue; }
+                          missing.append("\n· ").append(c.optString("name")).append(": ").append(c.has("spec") ? around(one, c) : "không thấy tên thẻ");
+                        }
+                        if (done.size() < need && !late && !giveUp) {
+                          trace("Lượt đọc " + (round + 1) + ": còn " + (need - done.size()) + " thẻ");
+                          gather(id, pkg, end, round + 1, done, kept, next);
+                          return;
+                        }
+                        trace(done.size() >= need ? "Đã đọc đủ " + need + " thẻ" : "Hết giờ, còn thiếu:" + missing);
+                        // the da chot ma anh cuoi doc hut thi lay lai tu anh luc chot
+                        for (Shot k : kept) if (k != one && !one.backup.contains(k)) { one.backup.add(k); one.zoomed.putAll(k.zoomed); }
+                        next.accept(one);
+                      });
+                    });
+                  });
                 });
               });
             }
@@ -2090,7 +2172,7 @@ jobs:
                 org.json.JSONArray a = savedCards(pkg);
                 boolean front = false;
                 for (int n = 0; n < a.length(); n++) front |= a.optJSONObject(n).optInt("page") == 0;
-                if (goal == null && front) gather(id, pkg, System.currentTimeMillis() + 15000, new HashSet<>(), new ArrayList<>(), result);
+                if (goal == null && front) gather(id, pkg, System.currentTimeMillis() + 15000, 0, new HashSet<>(), new ArrayList<>(), result);
                 else until(id, pkg, ready, goal != null ? 8000 : 15000, result);
               };
               if (!steps.isEmpty() && steps.split(";")[0].split(",").length > 6) later(id, 800, () -> play(id, pkg, steps.split(";"), 0, read));
@@ -2127,9 +2209,8 @@ jobs:
                 {4, 0, 0, 0, -765,  0, 4, 0, 0, -765,  0, 0, 4, 0, -765,  0, 0, 0, 1, 0},
                 {-.3f, -.59f, -.11f, 0, 255,  -.3f, -.59f, -.11f, 0, 255,  -.3f, -.59f, -.11f, 0, 255,  0, 0, 0, 1, 0}};
             // Doc anh goc va cac lop loc mau cung luc, gop ket qua theo dung thu tu uu tien
-            void recognize(int id, Bitmap bmp, Consumer<List<Text.Line>> next) { recognize(id, bmp, false, next); }
             static final float[] GRAY = {.45f, .88f, .17f, 0, -64,  .45f, .88f, .17f, 0, -64,  .45f, .88f, .17f, 0, -64,  0, 0, 0, 1, 0};
-            void recognize(int id, Bitmap bmp, boolean second, Consumer<List<Text.Line>> next) {
+            void recognize(int id, Bitmap bmp, Consumer<List<Text.Line>> next) {
               int total = FILTERS.length + 1;
               List<List<Text.Line>> found = new ArrayList<>(Collections.nCopies(total, (List<Text.Line>) null));
               int[] pending = {total};
@@ -2137,10 +2218,10 @@ jobs:
               for (int n = 0; n < total; n++) {
                 final int slot = n;
                 Bitmap input = bmp;
-                if (slot > 0 || second) {
+                if (slot > 0) {
                   input = Bitmap.createBitmap(bmp.getWidth(), bmp.getHeight(), Bitmap.Config.ARGB_8888);
                   Paint paint = new Paint();
-                  paint.setColorFilter(new ColorMatrixColorFilter(slot == 0 ? GRAY : FILTERS[slot - 1]));
+                  paint.setColorFilter(new ColorMatrixColorFilter(FILTERS[slot - 1]));
                   new Canvas(input).drawBitmap(bmp, 0, 0, paint);
                 }
                 reader().process(InputImage.fromBitmap(input, 0))
@@ -2155,12 +2236,13 @@ jobs:
                         if (failed[0]) { next.accept(null); return; }
                         Shot shot = new Shot();
                         shot.bmp = bmp;
+                        shot.parts = found;
                         shot.addAll(merge(found));
                         next.accept(shot);
                     });
               }
             }
-            static class Shot extends ArrayList<Text.Line> { Bitmap bmp; final List<Shot> backup = new ArrayList<>(); }
+            static class Shot extends ArrayList<Text.Line> { Bitmap bmp; final List<Shot> backup = new ArrayList<>(); final Map<String, Double> zoomed = new HashMap<>(); List<List<Text.Line>> parts; }
             static List<Text.Line> merge(List<List<Text.Line>> found) {
               List<Text.Line> lines = new ArrayList<>(found.get(0));
               for (int n = 1; n < found.size(); n++) {
@@ -3295,7 +3377,18 @@ jobs:
                   v = raw(other, r);
                   if (!Double.isNaN(v)) break;
                 }
-                return v;
+                String key = zoomKey(r);
+                Double z = key == null ? null : ((Shot) got.get(0)).zoomed.get(key);
+                return Double.isNaN(v) && z != null ? z : v;
+              }
+              // chi ap dung cho thong tin dang so
+              static String zoomKey(org.json.JSONObject r) {
+                String unit = r.optString("unit");
+                if (!r.has("spec") || r.optString("op").equals("chứa") || unit.equals("chữ") || unit.equals("bảng") || unit.equals("icon") || unit.equals("trạng thái")) return null;
+                try {
+                  org.json.JSONObject s = new org.json.JSONObject(r.optString("spec"));
+                  return s.has("r") ? null : s.optString("box") + "|" + s.optInt("rx") + "|" + s.optInt("ry") + "|" + s.optInt("n") + "|" + unit;
+                } catch (org.json.JSONException e) { return null; }
               }
               static double raw(List<List<Text.Line>> got, org.json.JSONObject r) {
                 if (r.has("spec")) {
