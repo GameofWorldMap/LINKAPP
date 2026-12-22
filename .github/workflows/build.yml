@@ -26,7 +26,7 @@ jobs:
             namespace 'vn.botbom'
             compileSdk 34
             signingConfigs { debug { storeFile file('botbom.p12'); storePassword 'botbom123'; keyAlias 'botbom'; keyPassword 'botbom123' } }
-            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 88; versionName '8.8' }
+            defaultConfig { applicationId 'vn.botbom'; minSdk 30; targetSdk 34; versionCode 91; versionName '9.1' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -424,6 +424,7 @@ jobs:
                   if (row.startsWith(own.optJSONObject(k).optString("dev") + ": ")) notes.add(row);
               if (!notes.isEmpty()) text(v, String.join("\n", notes));
               board(v, g);
+              text(v, "NHẬT KÝ\n" + prefs().getString("trace", "—"));
               ScrollView sv = new ScrollView(this);
               sv.addView(v);
               new AlertDialog.Builder(this).setTitle("Trạng thái Nhóm " + (i + 1)).setView(sv).setPositiveButton("Đóng", null).show();
@@ -1829,7 +1830,7 @@ jobs:
               cpu.acquire();
               int id = run;
               later(id, delay, () -> wake(id));
-              later(id, 60000, () -> watch(id));
+              later(id, 5000, () -> watch(id));
             }
             @SuppressWarnings("deprecation")
             void wake(int id) {
@@ -1843,13 +1844,20 @@ jobs:
               screen = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "bot:screen");
               screen.acquire(15 * 60000);
               busy = true;
+              trace("Bắt đầu chu kỳ");
               busySince = System.currentTimeMillis();
               later(id, 2000, () -> { if (cutting) runCut(id); else cycle(id); });
             }
             // Moi phut kiem tra: nhom nao qua han chua doc duoc nguon thi tat cac thiet bi dang bat
             void watch(int id) {
-              later(id, 60000, () -> watch(id));
+              h.postDelayed(() -> { if (id == run) watch(id); }, 5000); // kiem tra moi 5 giay // khong tinh vao beat
               long now = System.currentTimeMillis();
+              if (busy && now - Math.max(beat, busySince) > 30000) {
+                trace("Bị treo hơn 30 giây, chạy lại chu kỳ");
+                busy = false;
+                start(1000);
+                return;
+              }
               if (cutNow != null || (busy && now - busySince < 10 * 60000L)) return;
               org.json.JSONArray g = saved();
               Map<String, int[]> want = new LinkedHashMap<>();
@@ -1939,7 +1947,25 @@ jobs:
                 }
                 return (int) best;
             }
-            void later(int id, int ms, Runnable r) { h.postDelayed(() -> { if (id == run) r.run(); }, ms); }
+            // beat: moc hoat dong gan nhat du kien; qua lau khong co gi chay nghia la chuoi xu ly da dut
+            long beat;
+            void later(int id, int ms, Runnable r) {
+              if (r != null && ms < 180000) beat = Math.max(beat, System.currentTimeMillis() + ms);
+              h.postDelayed(() -> { if (id == run) r.run(); }, ms);
+            }
+            private com.google.mlkit.vision.text.TextRecognizer client;
+            com.google.mlkit.vision.text.TextRecognizer reader() {
+              if (client == null) client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+              return client;
+            }
+            // Nhat ky 20 dong gan nhat, xem trong "Xem trang thai"
+            void trace(String text) {
+              String[] old = prefs().getString("trace", "").split("\n");
+              StringBuilder b = new StringBuilder();
+              for (int i = Math.max(0, old.length - 19); i < old.length; i++) if (!old[i].isEmpty()) b.append(old[i]).append('\n');
+              b.append(new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date())).append(' ').append(text);
+              prefs().edit().putString("trace", b.toString()).apply();
+            }
             static String norm(String s) {
               return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
                   .toLowerCase(Locale.ROOT).replace('đ', 'd');
@@ -1967,7 +1993,7 @@ jobs:
               return root != null && pkg.contentEquals(String.valueOf(root.getPackageName()));
             }
             void poll(int id, String pkg, java.util.function.Predicate<List<Text.Line>> ready, long end, String last, Consumer<List<Text.Line>> next) {
-              later(id, 600, () -> {
+              later(id, 400, () -> {
                 boolean late = System.currentTimeMillis() >= end;
                 if (!showing(pkg)) { if (late) next.accept(null); else poll(id, pkg, ready, end, null, next); return; }
                 ocr(id, lines -> {
@@ -2004,23 +2030,25 @@ jobs:
               return need > 0;
             }
             // Mo app, doi, chup va OCR. next nhan null neu loi.
-            void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) { look(id, pkg, refresh, next, 1); }
-            void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next, int again) {
+            void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next) { look(id, pkg, refresh, next, 1, null); }
+            void look(int id, String pkg, boolean refresh, Consumer<List<Text.Line>> next, int again, java.util.function.Predicate<List<Text.Line>> goal) {
               why = "";
               Intent open = getPackageManager().getLaunchIntentForPackage(pkg);
               if (open == null) { why = " (không mở được app)"; next.accept(null); return; }
               startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
               String steps = prefs().getString("steps:" + pkg, "");
-              java.util.function.Predicate<List<Text.Line>> ready = l -> loaded(pkg, l);
-              Runnable read = () -> until(id, pkg, ready, 15000, lines -> {
+              if (savedCards(pkg).length() > 0) trace("Mở " + pkg + ": " + (steps.isEmpty() ? "CHƯA CÓ thao tác đã lưu" : steps.split(";").length + " thao tác"));
+              java.util.function.Predicate<List<Text.Line>> ready = goal != null ? goal : l -> loaded(pkg, l);
+              Runnable read = () -> until(id, pkg, ready, goal != null ? 8000 : 15000, lines -> {
                 org.json.JSONArray a = savedCards(pkg);
                 boolean first = false;
                 for (int n = 0; n < a.length(); n++) first |= a.optJSONObject(n).optInt("page") == 0;
-                if (again > 0 && !steps.isEmpty() && first && (lines == null || !loaded(pkg, lines))) { look(id, pkg, refresh, next, again - 1); return; }
+                if (goal == null && again > 0 && !steps.isEmpty() && first && (lines == null || !loaded(pkg, lines))) { look(id, pkg, refresh, next, again - 1, goal); return; }
                 if (lines == null && why.isEmpty()) why = " (app không ở trên màn hình)";
                 next.accept(lines);
               });
-              if (!steps.isEmpty()) settle(id, pkg, null, null, 6000, 4, 25000, () -> play(id, pkg, steps.split(";"), 0, read));
+              if (!steps.isEmpty() && steps.split(";")[0].split(",").length > 6) later(id, 800, () -> play(id, pkg, steps.split(";"), 0, read));
+              else if (!steps.isEmpty()) settle(id, pkg, null, null, 6000, 4, 25000, () -> play(id, pkg, steps.split(";"), 0, read));
               else if (!refresh) read.run();
               else until(id, pkg, ready, 7000, first -> {
                 if (showing(pkg)) {
@@ -2067,7 +2095,7 @@ jobs:
                   paint.setColorFilter(new ColorMatrixColorFilter(FILTERS[slot - 1]));
                   new Canvas(input).drawBitmap(bmp, 0, 0, paint);
                 }
-                TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(input, 0))
+                reader().process(InputImage.fromBitmap(input, 0))
                     .addOnCompleteListener(task -> {
                       if (id != run) return;
                       if (task.isSuccessful()) {
@@ -2168,14 +2196,14 @@ jobs:
             void down(int id, int n, Runnable end) {
               if (n <= 0) { end.run(); return; }
               swipeUp();
-              later(id, 2000, () -> down(id, n - 1, end));
+              later(id, 1400, () -> down(id, n - 1, end));
             }
             // Mo app, cuon den trang can thiet roi doc
-            void seek(int id, String pkg, int page, Consumer<List<Text.Line>> next) {
+            void seek(int id, String pkg, int page, java.util.function.Predicate<List<Text.Line>> goal, Consumer<List<Text.Line>> next) {
               look(id, pkg, false, lines -> {
                 if (page == 0 || lines == null) next.accept(lines);
                 else down(id, page, () -> ocr(id, next));
-              });
+              }, 0, page == 0 ? goal : null);
             }
             void pages(int id, int max, List<List<Text.Line>> got, Runnable end) {
               if (max <= 0) { end.run(); return; }
@@ -2249,8 +2277,8 @@ jobs:
             // Cho nut hien ra (trang tai xong) roi moi bam, toi da 8 giay
             void ready(int id, String pkg, String[] v, long until, Runnable go) {
               if (v.length <= 6) { later(id, 1500, go); return; }
-              later(id, 700, () -> grab(id, shot -> {
-                if (visible(shot, v)) later(id, 600, go);
+              later(id, 400, () -> grab(id, shot -> {
+                if (visible(shot, v)) later(id, 250, go);
                 else if (System.currentTimeMillis() >= until) go.run();
                 else ready(id, pkg, v, until, go);
               }));
@@ -2269,6 +2297,7 @@ jobs:
                 p.moveTo(Math.max(0, Float.parseFloat(v[0]) + off[0]), Math.max(0, Float.parseFloat(v[1]) + off[1]));
                 p.lineTo(Math.max(0, Float.parseFloat(v[2]) + off[0]), Math.max(0, Float.parseFloat(v[3]) + off[1]));
                 int ms = Integer.parseInt(v[4]);
+                trace("Bấm thao tác " + (i + 1) + " (lần " + (attempt + 1) + ") tại " + (int) (Float.parseFloat(v[0]) + off[0]) + "," + (int) (Float.parseFloat(v[1]) + off[1]));
                 gesture(p, ms);
                 boolean swipe = Math.hypot(Float.parseFloat(v[2]) - Float.parseFloat(v[0]), Float.parseFloat(v[3]) - Float.parseFloat(v[1])) > 40;
                 if (swipe) { later(id, ms + 1500, () -> play(id, pkg, steps, i + 1, end)); return; }
@@ -2278,17 +2307,17 @@ jobs:
             // Chi coi la da sang trang khi thay nut cua buoc ke (buoc cuoi: thay du the can lay),
             // khong dua vao viec man hinh co doi (du lieu dang tai cung lam man hinh doi)
             void arrive(int id, String pkg, String[] steps, int i, Runnable end, int attempt, int[] before, long t0) {
-              later(id, 800, () -> grab(id, shot -> {
+              later(id, 500, () -> grab(id, shot -> {
                 long spent = System.currentTimeMillis() - t0;
                 boolean changed = shot != null && before != null && moved(thumb(shot), before) > .02;
                 boolean last = i + 1 == steps.length;
                 Consumer<Boolean> decide = there -> {
                   Runnable go = () -> play(id, pkg, steps, i + 1, end);
-                  if (there) { go.run(); return; }
+                  if (there) { trace("Đã sang trang sau thao tác " + (i + 1)); go.run(); return; }
                   // nut vua bam van con nguyen sau 5 giay: lan bam truoc khong an, bam lai
                   if (spent >= 5000 && attempt < 3 && showing(pkg) && visible(shot, steps[i].split(","))) press(id, pkg, steps, i, end, attempt + 1);
                   else if (spent < 20000) arrive(id, pkg, steps, i, end, attempt, before, t0);
-                  else { why = " (bấm thao tác " + (i + 1) + "/" + steps.length + " nhưng không sang trang)"; go.run(); }
+                  else { trace("Thao tác " + (i + 1) + ": không sang trang"); why = " (bấm thao tác " + (i + 1) + "/" + steps.length + " nhưng không sang trang)"; go.run(); }
                 };
                 if (!last) {
                   String[] nx = steps[i + 1].split(",");
@@ -2300,7 +2329,9 @@ jobs:
                 boolean first = false;
                 for (int n = 0; n < a.length(); n++) first |= a.optJSONObject(n).optInt("page") == 0;
                 if (!first || shot == null) decide.accept(changed && spent >= 3000);
-                else recognize(id, shot, lines -> decide.accept(lines != null && loaded(pkg, lines)));
+                // co the thieu 1 the (mat ket noi): nut cu da bien mat sau 5 giay cung coi la da sang trang
+                else recognize(id, shot, lines -> decide.accept(lines != null && loaded(pkg, lines)
+                    || spent >= 5000 && changed && !visible(shot, steps[i].split(","))));
               }));
             }
             android.view.View pad, save;
@@ -2386,8 +2417,11 @@ jobs:
               wm.addView(save, bp);
             }
             void gesture(Path p, int ms) {
-              dispatchGesture(new GestureDescription.Builder()
-                  .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), null, null);
+              boolean sent = dispatchGesture(new GestureDescription.Builder()
+                  .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), new GestureResultCallback() {
+                    public void onCancelled(GestureDescription d) { trace("Android HỦY cú chạm (có thể do đang chạm màn hình hoặc lớp phủ)"); }
+                  }, null);
+              if (!sent) trace("Android không nhận cú chạm");
             }
             static final Pattern NUM = Pattern.compile("(-?\\d+(?:[.,]\\d+)?)\\s*(%|°[CF]|℃|kWh|MWh|Wh|kW|MW|W|kVA|VA|kV|mV|V|mAh|Ah|mA|A|kHz|Hz|ppm|ppb|µg/m³|mg/L|L/min|ml|L|m³/h|m³|m/s|km/h|km|cm|mm|m|kg|g|kPa|MPa|hPa|Pa|bar|psi|lux|lx|dB|rpm|giờ|phút|giây|h|s|đ|°)(?![\\p{L}\\d/])", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
             android.view.View shotView;
@@ -2425,7 +2459,7 @@ jobs:
             void showShot(String pkg, int page, List<org.json.JSONObject> picked) {
               Bitmap bmp = android.graphics.BitmapFactory.decodeFile(shotFile(pkg, page).getPath());
               if (bmp == null) { done(pkg, picked); return; }
-              TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bmp, 0))
+              reader().process(InputImage.fromBitmap(bmp, 0))
                   .addOnSuccessListener(t -> {
                     List<Text.Line> lines = new ArrayList<>();
                     for (Text.TextBlock b : t.getTextBlocks()) lines.addAll(b.getLines());
@@ -2462,7 +2496,7 @@ jobs:
                 afterTap();
                 return;
               }
-              TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bmp, 0))
+              reader().process(InputImage.fromBitmap(bmp, 0))
                   .addOnSuccessListener(t -> {
                     List<Text.Line> lines = new ArrayList<>();
                     for (Text.TextBlock b : t.getTextBlocks()) lines.addAll(b.getLines());
@@ -3497,7 +3531,10 @@ jobs:
                 Runnable fresh = () -> {
                   openPkg = pkg;
                   openPage = page;
-                  seek(id, pkg, page, next);
+                  seek(id, pkg, page, l -> {
+                    Rect r = device(l, dev);
+                    return r != null && sense(l, r, pkg + "|" + dev) >= 0;
+                  }, next);
                 };
                 if (!pkg.equals(openPkg) || page < openPage || !showing(pkg)) { fresh.run(); return; }
                 int more = page - openPage;
@@ -3573,14 +3610,14 @@ jobs:
                   if (c != null && c.centerY() > name.centerY() && c.centerY() - name.centerY() <= name.height() * 3
                       && (Math.abs(c.left - name.left) <= name.height() * 2 || Math.abs(c.centerX() - name.centerX()) <= name.height() * 2) && word(n) >= 0) label = c;
                 }
-              if (label == null || !showing(pkg)) { confirm(k, w, result == w, log); later(id, w == 1 ? delay * 1000 : 0, next); return; }
+              if (label == null || !showing(pkg)) { confirm(k, w, result == w, log); later(id, w == 1 && i + 1 < list.size() ? delay * 1000 : 0, next); return; }
               // Trang thai chac chan chua doi: bam them mot lan vao chu trang thai cua chinh the do
               Path q = new Path();
               q.moveTo(label.centerX(), label.centerY());
               gesture(q, 80);
               until(id, pkg, l -> sense(l, device(l, dev), k) == w, 6000, again2 -> {
                 confirm(k, w, sense(again2, device(again2, dev), k) == w, log);
-                later(id, w == 1 ? delay * 1000 : 0, next);
+                later(id, w == 1 && i + 1 < list.size() ? delay * 1000 : 0, next);
               });
             });
               });
