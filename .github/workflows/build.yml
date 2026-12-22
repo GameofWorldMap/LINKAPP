@@ -759,7 +759,10 @@ jobs:
                 boolean tb = c.optString("unit").equals("bảng");
                 String[] own = (saved.isEmpty() ? c.optString("tpl") : saved).split(",");
                 if (!tb && (!c.has("tpl") || own.length != 6)) return;
-                for (int id : Reader.masters(prefs())) {
+                LinkedHashSet<Integer> ids = new LinkedHashSet<>();
+                for (String t : lib()) ids.add(Integer.parseInt(t.split(",")[0]));
+                ids.addAll(Reader.masters(prefs()));
+                for (int id : ids) {
                   RadioButton b = new RadioButton(Main.this);
                   b.setId(1000 + id);
                   b.setText(prefs().getString("iname:" + id, "Mẫu chuẩn " + (id + 1)));
@@ -918,6 +921,7 @@ jobs:
                     String full = "";
                     JSONArray it = c.optJSONArray("itpls");
                     for (int i = 0; it != null && i < it.length(); i++) if (it.optString(i).startsWith(id + ",")) full = it.optString(i);
+                    if (full.isEmpty()) full = libEntry(String.valueOf(id));
                     if (full.isEmpty()) full = Reader.libTpl(prefs(), id);
                     put(r, "std", full);
                     put(r, "val", o.equals("có màu") ? String.valueOf(color.getSelectedItem()) : "");
@@ -1370,6 +1374,8 @@ jobs:
                   }
                   tb.addView(head);
                   Map<String, String> iconSet = new LinkedHashMap<>();
+                  Map<String, List<TextView>> shown = new HashMap<>();
+                  Map<String, android.graphics.Bitmap> crops = new HashMap<>();
                   for (int r = 0; r < R; r++) {
                     TableRow tr = new TableRow(this);
                     for (int k = 0; k < C; k++) {
@@ -1390,7 +1396,12 @@ jobs:
                           im.setBounds(0, 0, Math.max(1, Math.round(cr.width() * scale)), Math.max(1, Math.round(cr.height() * scale)));
                           tv.setCompoundDrawables(null, im, null, null);
                           String made = Reader.template(prefs(), shot, cr);
-                          if (made != null) iconSet.putIfAbsent(made.split(",")[0], made);
+                          if (made != null) {
+                          String id = made.split(",")[0];
+                          iconSet.putIfAbsent(id, made);
+                          shown.computeIfAbsent(id, x -> new ArrayList<>()).add(tv);
+                          crops.putIfAbsent(id, android.graphics.Bitmap.createBitmap(shot, cr.left, cr.top, cr.width(), cr.height()));
+                        }
                         }
                       }
                       tr.addView(tv, new TableRow.LayoutParams(wide, -1));
@@ -1400,24 +1411,50 @@ jobs:
                   HorizontalScrollView side = new HorizontalScrollView(this);
                   side.addView(tb);
                   gridBox.addView(side);
-                  if (!iconSet.isEmpty()) {
-                    text(gridBox, "Icon trong bảng, đặt tên để chọn khi tạo liên kết (ví dụ: Mưa, Nắng)");
-                    int n = 1;
-                    for (Map.Entry<String, String> e : iconSet.entrySet()) {
-                      LinearLayout line = new LinearLayout(this);
-                      line.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                      ImageView im = new ImageView(this);
-                      im.setImageBitmap(Reader.picture(prefs(), e.getValue()));
-                      line.addView(im, new LinearLayout.LayoutParams(96, 96));
-                      EditText nm = new EditText(this);
-                      nm.setHint("Icon " + n); nm.setSingleLine(true);
-                      nm.setText(prefs().getString("iname:" + e.getKey(), ""));
-                      line.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
-                      gridBox.addView(line);
-                      inames.add(nm); itpl.add(e.getValue());
-                      n++;
-                    }
+                  Map<String, List<EditText>> same = new HashMap<>();
+                  Map<String, Button> adds = new HashMap<>();
+                  LinearLayout libBox = column();
+                  libBox.setPadding(0, 0, 0, 0);
+                  if (!iconSet.isEmpty()) text(gridBox, "Icon trong bảng, đặt tên để chọn khi tạo liên kết (ví dụ: Mưa, Nắng)");
+                  int n = 1;
+                  for (Map.Entry<String, String> e : iconSet.entrySet()) {
+                    String id = e.getKey(), tpl = e.getValue();
+                    LinearLayout line = new LinearLayout(this);
+                    line.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    line.addView(iconView(tpl), new LinearLayout.LayoutParams(96, 96));
+                    EditText nm = new EditText(this);
+                    nm.setHint("Icon " + n); nm.setSingleLine(true);
+                    nm.setText(prefs().getString("iname:" + id, ""));
+                    syncName(nm, id, same);
+                    line.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
+                    boolean has = !libEntry(id).isEmpty();
+                    Button add = small(has ? "✓ Đã trong mẫu" : "Thêm vào bộ mẫu");
+                    add.setEnabled(!has);
+                    String fallback = "Icon " + n;
+                    add.setOnClickListener(x -> {
+                      if (nm.getText().toString().trim().isEmpty()) nm.setText(fallback);
+                      List<String> all = lib();
+                      if (libEntry(id).isEmpty()) all.add(tpl);
+                      prefs().edit().putString("iconlib", String.join(";", all)).apply();
+                      add.setText("✓ Đã trong mẫu"); add.setEnabled(false);
+                      libList(libBox, same, adds);
+                    });
+                    adds.put(id, add);
+                    line.addView(add, new LinearLayout.LayoutParams(-2, -2));
+                    gridBox.addView(line);
+                    inames.add(nm); itpl.add(tpl);
+                    n++;
+                    // icon da nam trong bo mau la do nguoi dung chon, khong loc
+                    if (!has) ifText(crops.get(id), read -> {
+                      if (!libEntry(id).isEmpty()) return;
+                      gridBox.removeView(line);
+                      int at = itpl.indexOf(tpl);
+                      if (at >= 0) { itpl.remove(at); inames.remove(at); }
+                      for (TextView tv : shown.get(id)) { tv.setCompoundDrawables(null, null, null, null); tv.setText(read); }
+                    });
                   }
+                  gridBox.addView(libBox);
+                  libList(libBox, same, adds);
                 };
                 button(tpane, "Cập nhật bảng", rebuild);
                 tpane.addView(gridBox);
@@ -1566,7 +1603,84 @@ jobs:
               }
               return false;
             }
-            // Chia khung thanh luoi RxC (duong cat bam theo noi dung): moi o la chu, so (kem don vi), icon hoac trong
+              // Bo mau icon dung chung cho moi bang: danh sach "maMau,rong,cao,r,g,b", ten luu o "iname:maMau"
+            List<String> lib() {
+              List<String> out = new ArrayList<>();
+              for (String t : prefs().getString("iconlib", "").split(";")) if (t.split(",").length == 6) out.add(t);
+              return out;
+            }
+            String libEntry(String id) {
+              for (String t : lib()) if (t.split(",")[0].equals(id)) return t;
+              return "";
+            }
+            ImageView iconView(String tpl) {
+              ImageView im = new ImageView(this);
+              im.setImageBitmap(Reader.picture(prefs(), tpl));
+              return im;
+            }
+            Button small(String label) {
+              Button b = new Button(this);
+              skin(b, label);
+              b.setText(label);
+              b.setTextSize(11);
+              return b;
+            }
+            // Sua ten o dau thi luu ngay va cap nhat cac o cung ma mau
+            void syncName(EditText e, String id, Map<String, List<EditText>> same) {
+              same.computeIfAbsent(id, k -> new ArrayList<>()).add(e);
+              e.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence a, int b, int c, int d) {}
+                public void onTextChanged(CharSequence a, int b, int c, int d) {}
+                public void afterTextChanged(android.text.Editable x) {
+                  String name = x.toString();
+                  prefs().edit().putString("iname:" + id, name.trim()).apply();
+                  for (EditText o : same.get(id)) if (o != e && !o.getText().toString().equals(name)) o.setText(name);
+                }
+              });
+            }
+            void libList(LinearLayout box, Map<String, List<EditText>> same, Map<String, Button> adds) {
+              for (List<EditText> l : same.values()) l.removeIf(e -> "lib".equals(e.getTag()));
+              box.removeAllViews();
+              List<String> all = lib();
+              text(box, "Bộ mẫu icon (" + all.size() + ") dùng để so sánh");
+              for (String tpl : all) {
+                String id = tpl.split(",")[0];
+                LinearLayout line = new LinearLayout(this);
+                line.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                line.addView(iconView(tpl), new LinearLayout.LayoutParams(96, 96));
+                EditText nm = new EditText(this);
+                nm.setSingleLine(true); nm.setHint("Tên mẫu"); nm.setTag("lib");
+                nm.setText(prefs().getString("iname:" + id, ""));
+                syncName(nm, id, same);
+                line.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
+                Button del = small("Xóa");
+                del.setOnClickListener(x -> {
+                  List<String> keep = lib();
+                  keep.remove(tpl);
+                  prefs().edit().putString("iconlib", String.join(";", keep)).apply();
+                  Button add = adds.get(id);
+                  if (add != null) { add.setText("Thêm vào bộ mẫu"); add.setEnabled(true); }
+                  libList(box, same, adds);
+                });
+                line.addView(del, new LinearLayout.LayoutParams(-2, -2));
+                box.addView(line);
+              }
+            }
+            // Doc lai tung hinh: neu thuc ra la chu / so (OCR ca man hinh bo sot) thi khong coi la icon
+            void ifText(android.graphics.Bitmap crop, java.util.function.Consumer<String> found) {
+              int w = crop.getWidth() * 3, h = crop.getHeight() * 3;
+              android.graphics.Bitmap big = android.graphics.Bitmap.createBitmap(w + 64, h + 64, android.graphics.Bitmap.Config.ARGB_8888);
+              android.graphics.Canvas cv = new android.graphics.Canvas(big);
+              cv.drawColor(crop.getPixel(0, 0));
+              cv.drawBitmap(android.graphics.Bitmap.createScaledBitmap(crop, w, h, true), 32, 32, null);
+              com.google.mlkit.vision.text.TextRecognizer ocr = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS);
+              ocr.process(com.google.mlkit.vision.common.InputImage.fromBitmap(big, 0)).addOnCompleteListener(task -> {
+                String t = task.isSuccessful() ? task.getResult().getText().trim() : "";
+                ocr.close();
+                if (t.matches("(?s).*([0-9]{2}|\\p{L}{2}).*")) found.accept(t);
+              });
+            }
+          // Chia khung thanh luoi RxC (duong cat bam theo noi dung): moi o la chu, so (kem don vi), icon hoac trong
             List<JSONObject> gridCells(JSONObject c, int rows, int cols, android.graphics.Bitmap shot) {
               List<JSONObject> out = new ArrayList<>();
               android.graphics.Rect box = android.graphics.Rect.unflattenFromString(c.optString("box"));
@@ -1611,13 +1725,20 @@ jobs:
                 for (int r = 0; r < rows; r++) {
                   int i = r * cols + k;
                   // chu rat ngan khong co so thuong la icon bi doc nham
-                  boolean junk = texts[i].length() <= 2 && !texts[i].matches(".*[0-9].*");
+                  boolean junk = texts[i].length() <= 1 && !texts[i].matches("[0-9]") || !texts[i].matches(".*[\\p{L}0-9].*");
                   android.graphics.Rect in = new android.graphics.Rect(rects[i]);
                   in.inset(Math.max(2, in.width() / 30), Math.max(2, in.height() / 30));
                   if (!junk || !in.intersect(0, 0, shot.getWidth(), shot.getHeight()) || in.width() < 12 || in.height() < 12) { column.add(null); continue; }
                   inner[i] = in;
                   width = Math.max(width, in.width());
                   boolean[] m = Reader.mask(Reader.pixels(android.graphics.Bitmap.createBitmap(shot, in.left, in.top, in.width(), in.height())), in.width(), false);
+                  // xoa moi vung chu, ke ca chu tu o ben canh tran sang
+                  for (int j = 0; raw != null && j < raw.length(); j++) {
+                    JSONObject o = raw.optJSONObject(j);
+                    if (o.optString("t").trim().length() <= 1) continue;
+                    for (int y = Math.max(0, o.optInt("tp") - in.top - 2); y < Math.min(in.height(), o.optInt("b") - in.top + 2); y++)
+                      for (int x = Math.max(0, o.optInt("l") - in.left - 2); x < Math.min(in.width(), o.optInt("r") - in.left + 2); x++) m[y * in.width() + x] = false;
+                  }
                   column.add(Reader.parts(m, in.width()));
                 }
                 int[][] pick = Reader.column(column, width);
@@ -3339,7 +3460,22 @@ jobs:
               join(found, 10000, 10000);
               int[] b = found.get(0), now = shape(m, r.width(), b);
               int w = b[2] - b[0], h = b[3] - b[1], total = p.getInt("icos", 0), id = total, times = 0;
-              double top = .78;
+              double top = .7;
+              for (String entry : p.getString("iconlib", "").split(";")) {
+                String[] e = entry.split(",");
+                if (e.length != 6) continue;
+                String[] v = p.getString("ico:" + e[0], "").split(";");
+                if (v.length < 4) continue;
+                double ratio = (double) w / h / (Double.parseDouble(v[1]) / Double.parseDouble(v[2]));
+                double score = alike(now, stored(p.getString("ico:" + e[0], "")));
+                if (ratio < .8 || ratio > 1.25 || score < top) continue;
+                top = score; id = Integer.parseInt(e[0]);
+              }
+              if (id < total) {
+                int c = tone(px, m, r.width(), b);
+                return id + "," + w + "," + h + "," + Color.red(c) + "," + Color.green(c) + "," + Color.blue(c);
+              }
+              top = .78;
               for (int i = 0; i < total; i++) {
                 String[] v = p.getString("ico:" + i, "").split(";");
                 if (v.length < 4) continue;
