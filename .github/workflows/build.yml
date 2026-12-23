@@ -680,7 +680,7 @@ jobs:
                 pen.setTextAlign(android.graphics.Paint.Align.RIGHT);
                 android.graphics.Bitmap pic = link[4].isEmpty() ? null : Reader.picture(prefs(), link[4]);
                 float room = pic == null ? 0 : 22 * dp;
-                c.drawText(link[3], x2 - 14 * dp - room, y2 - 4 * dp, pen);
+                c.drawText(pic == null ? link[3] : link[3].replace("giống icon", "~").replace("khác icon", "≠"), x2 - 14 * dp - room, y2 - 4 * dp, pen);
                 if (pic != null) {
                   // hinh icon ngay sau chu, nen toi de icon mau sang van ro o ca 2 giao dien
                   String[] v = link[4].split(",");
