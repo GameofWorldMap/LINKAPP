@@ -236,19 +236,19 @@ jobs:
               });
               text(box, (Reader.self == null ? "TRỢ NĂNG ĐANG TẮT\n" : "") + summary() + (prefs().getString("result", "").startsWith("Lỗi") ? "\n" + prefs().getString("result", "") : ""));
               button(box, "Bật quyền Trợ năng", () -> {
-                // Samsung: mo thang trang "Ung dung da cai dat"; may khac: trang cong tac cua LINK_APP hoac trang Tro nang
-                try {
-                  startActivity(new Intent("com.samsung.accessibility.installed_service"));
-                  toast("Chạm LINK_APP rồi bật công tắc");
-                } catch (Exception notSamsung) {
-                  String me = new android.content.ComponentName(this, Reader.class).flattenToString();
+                // Thu lan luot cac cach mo thang trang "Ung dung da cai dat"; CLEAR_TASK de Cai dat khong hien lai trang cu
+                Intent[] pages = {
+                    new Intent().setClassName("com.android.settings", "com.android.settings.Settings$AccessibilityInstalledServiceActivity"),
+                    new Intent("com.samsung.accessibility.installed_service")};
+                for (int i = 0; i < pages.length; i++) {
                   try {
-                    startActivity(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, me));
-                  } catch (Exception x) {
-                    toast("Chạm: Ứng dụng đã cài đặt → LINK_APP → bật công tắc");
-                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                  }
+                    startActivity(pages[i].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                    toast("Chạm LINK_APP rồi bật công tắc (cách " + (i + 1) + ")");
+                    return;
+                  } catch (Exception next) {}
                 }
+                toast("Chạm: Ứng dụng đã cài đặt → LINK_APP → bật công tắc");
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
               });
               button(box, "Bị chặn? Mở Cài đặt › Ứng dụng › LINK_APP", () -> {
                 toast("Chạm ⋮ → Cho phép cài đặt bị hạn chế, rồi quay lại bật Trợ năng");
@@ -563,7 +563,7 @@ jobs:
                   String from = "s:" + e.optString("src");
                   // lien ket so icon: kem ma mau de ve hinh sau chu
                   String mark = e.optString("op").endsWith("icon") ? e.optString("std", e.optString("tpl")) : "";
-                  links.add(new String[] {from, to, String.valueOf(k), Reader.term(e), mark});
+                  links.add(new String[] {from, to, String.valueOf(k), Reader.term(e), mark, e.has("tq") ? Reader.shownKey(e) : ""});
                   load.merge(from, 1, Integer::sum);
                   load.merge(to, 1, Integer::sum);
                 }
@@ -678,9 +678,26 @@ jobs:
                     c.drawPath(head, pen);
                     // dieu kien dat sat dau mui ten (phia the dich), can phai
                 pen.setTextAlign(android.graphics.Paint.Align.RIGHT);
-                android.graphics.Bitmap pic = link[4].isEmpty() ? null : Reader.picture(prefs(), link[4]);
-                float room = pic == null ? 0 : 22 * dp;
-                c.drawText(pic == null ? link[3] : link[3].replace("giống icon", "~").replace("khác icon", "≠"), x2 - 14 * dp - room, y2 - 4 * dp, pen);
+                    android.graphics.Bitmap pic = link[4].isEmpty() ? null : Reader.picture(prefs(), link[4]);
+                    float room = pic == null ? 0 : 22 * dp;
+                    // dieu kien bang: thay ten o bang gia tri dang doc duoc trong bang
+                    String label = pic == null ? link[3] : link[3].replace("giống icon", "~").replace("khác icon", "≠");
+                    String now = link[5].isEmpty() ? "" : prefs().getString("shown:" + link[5], "");
+                    android.graphics.Bitmap seen = now.equals("\u0001icon") ? android.graphics.BitmapFactory.decodeFile(new java.io.File(getFilesDir(), "cell_" + link[5] + ".png").getPath()) : null;
+                    if (!now.isEmpty() && label.contains("] ")) {
+                      String rest = label.substring(label.lastIndexOf("] ") + 2).trim();
+                      label = now.equals("\u0001icon") ? rest : now + " " + rest;
+                    }
+                c.drawText(label, x2 - 14 * dp - room, y2 - 4 * dp, pen);
+                if (seen != null) {
+                  float right = x2 - 18 * dp - room - pen.measureText(label), tall = 16 * dp;
+                  float left = right - tall * seen.getWidth() / seen.getHeight();
+                  int color = pen.getColor();
+                  pen.setColor(0xFF0C2A3D);
+                  c.drawRoundRect(new android.graphics.RectF(left - 2 * dp, y2 - 18 * dp, right + 2 * dp, y2 + 2 * dp), 4 * dp, 4 * dp, pen);
+                  c.drawBitmap(seen, null, new android.graphics.RectF(left, y2 - 16 * dp, right, y2), pen);
+                  pen.setColor(color);
+                }
                 if (pic != null) {
                   // hinh icon ngay sau chu, nen toi de icon mau sang van ro o ca 2 giao dien
                   String[] v = link[4].split(",");
@@ -3788,6 +3805,57 @@ jobs:
               for (int i = 0; i < raw.length(); i++) spans.add(new int[] {raw.optJSONObject(i).optInt("l"), raw.optJSONObject(i).optInt("r")});
               return new int[] {Math.min(30, groups(ys, high * 0.6)), Math.min(12, segments(spans, high * 0.6))};
             }
+            static String shownKey(org.json.JSONObject e) { return Integer.toHexString((e.optString("spec") + "|" + e.optString("tq")).hashCode()); }
+            // Chu trong o (toi da 3 o), hoac anh icon cat tu man hinh, de hien tren mui ten lien ket
+            void keepShown(List<List<Text.Line>> got, org.json.JSONObject e) {
+              if (!e.has("tq")) return;
+              String key = shownKey(e), value = "";
+              try {
+                org.json.JSONObject s = new org.json.JSONObject(e.optString("spec")), q = new org.json.JSONObject(e.optString("tq"));
+                List<Text.Line> page = pick(got, s, e.optInt("page"));
+                Rect tb = page == null ? null : area(page, s);
+                if (tb != null) {
+                  int m = q.optInt("m"), count = m == 0 ? 1 : m <= 2 ? s.optInt("rows") : s.optInt("cols");
+                  boolean icon = q.optString("k").equals("icon");
+                  List<String> texts = new ArrayList<>();
+                  List<Bitmap> pics = new ArrayList<>();
+                  for (int i = 1; i <= count && texts.size() < 3 && pics.size() < 3; i++) {
+                    s.put("r", m == 1 || m == 2 ? i : q.optInt("r")).put("c", m == 3 || m == 4 ? i : q.optInt("c"));
+                    Rect cell = cellRect(tb, s);
+                    if (!icon) {
+                      String t = cellText(page, cell);
+                      if (!t.isEmpty()) texts.add(t);
+                      continue;
+                    }
+                    if (!(page instanceof Shot)) break;
+                    Bitmap bmp = ((Shot) page).bmp;
+                    cell.inset(cell.width() / 30, cell.height() / 30);
+                    if (!cell.intersect(0, 0, bmp.getWidth(), bmp.getHeight()) || cell.width() < 12 || cell.height() < 12) continue;
+                    List<int[]> found = parts(mask(pixels(Bitmap.createBitmap(bmp, cell.left, cell.top, cell.width(), cell.height())), cell.width(), false), cell.width());
+                    join(found, Math.max(3, cell.width() / 12), Math.max(12, cell.width() * 9 / 10));
+                    int[] best = null;
+                    for (int[] b : found) if (side(b) >= 12 && (best == null || side(b) > side(best))) best = b;
+                    if (best != null) pics.add(Bitmap.createBitmap(bmp, cell.left + best[0], cell.top + best[1], best[2] - best[0], best[3] - best[1]));
+                  }
+                  value = String.join(", ", texts);
+                  if (!pics.isEmpty()) {
+                    // ghep cac icon thanh 1 dai, giu nguyen ti le
+                    Bitmap strip = Bitmap.createBitmap(52 * pics.size(), 48, Bitmap.Config.ARGB_8888);
+                    android.graphics.Canvas c = new android.graphics.Canvas(strip);
+                    for (int i = 0; i < pics.size(); i++) {
+                      Bitmap x = pics.get(i);
+                      float f = 46f / Math.max(x.getWidth(), x.getHeight()), w = x.getWidth() * f, h = x.getHeight() * f, left = i * 52 + (48 - w) / 2, top = (48 - h) / 2;
+                      c.drawBitmap(x, null, new android.graphics.RectF(left, top, left + w, top + h), null);
+                    }
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "cell_" + key + ".png"))) {
+                      strip.compress(Bitmap.CompressFormat.PNG, 100, out);
+                      value = "\u0001icon";
+                    }
+                  }
+                }
+              } catch (Exception x) { trace("Không ghi được giá trị bảng: " + x.getMessage()); }
+              prefs().edit().putString("shown:" + key, value).apply();
+            }
             static int segments(List<int[]> spans, double gap) {
               spans.sort((p, q) -> p[0] - q[0]);
               int n = 1, end = spans.get(0)[1];
@@ -4093,6 +4161,12 @@ jobs:
                 for (int j = 0; j < cards.length(); j++) wanted.add(cards.optJSONObject(j));
                 pages(id, max, got, wanted, () -> {
                   org.json.JSONObject vals = new org.json.JSONObject();
+                  for (int j = 0; j < rules.length(); j++) {
+                    org.json.JSONObject r = rules.optJSONObject(j);
+                    keepShown(got, r);
+                    org.json.JSONArray and = r.optJSONArray("and");
+                    for (int k = 0; and != null && k < and.length(); k++) keepShown(got, and.optJSONObject(k));
+                  }
                   for (int j = 0; j < cards.length(); j++) {
                     org.json.JSONObject cd = cards.optJSONObject(j);
                     try {
