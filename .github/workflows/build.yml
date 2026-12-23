@@ -2601,42 +2601,135 @@ jobs:
               int x = a.length() >= b.length() ? i + 1 : i, y = b.length() >= a.length() ? i + 1 : i;
               return a.substring(Math.min(x, a.length())).equals(b.substring(Math.min(y, b.length())));
             }
+            // Keo 1/3 man hinh roi GIU ngon truoc khi nha: trang khong troi theo quan tinh, cac trang goi nhau
             void swipeUp() {
               android.util.DisplayMetrics m = getResources().getDisplayMetrics();
-              Path p = new Path();
-              p.moveTo(m.widthPixels / 2f, m.heightPixels * 0.75f);
-              p.lineTo(m.widthPixels / 2f, m.heightPixels * 0.35f);
-              gesture(p, 900);
+              final float x = m.widthPixels / 2f, to = m.heightPixels * 0.37f;
+              Path move = new Path();
+              move.moveTo(x, m.heightPixels * 0.70f);
+              move.lineTo(x, to);
+              final GestureDescription.StrokeDescription drag = new GestureDescription.StrokeDescription(move, 0, 700, true);
+              boolean sent = dispatchGesture(new GestureDescription.Builder().addStroke(drag).build(), new GestureResultCallback() {
+                public void onCompleted(GestureDescription d) {
+                  Path hold = new Path();
+                  hold.moveTo(x, to);
+                  hold.lineTo(x, to + 1);
+                  dispatchGesture(new GestureDescription.Builder().addStroke(drag.continueStroke(hold, 0, 350, false)).build(), null, null);
+                }
+              }, null);
+              if (!sent) trace("Android không nhận cú vuốt");
             }
-            // cuon 1 trang lay the roi cho trang dung yen han (tong khoang 3,4 giay)
-            void downWait(int id, Runnable end) { down(id, 1, () -> later(id, 2000, end)); }
-            void down(int id, int n, Runnable end) {
-              if (n <= 0) { end.run(); return; }
+            // So pixel trang da cuon: tim do lech khop nhat giua anh truoc va sau
+            static int scrolled(Bitmap before, Bitmap after) {
+              int rows = after.getHeight() / 8;
+              int[] a = pixels(Bitmap.createScaledBitmap(before, 36, rows, true)), b = pixels(Bitmap.createScaledBitmap(after, 36, rows, true));
+              int best = 0;
+              double low = Double.MAX_VALUE;
+              for (int dy = 0; dy <= rows * 45 / 100; dy++) {
+                double sum = 0;
+                int n = 0;
+                for (int y = rows * 15 / 100; y < rows * 45 / 100; y++)
+                  for (int x = 0; x < 36; x++, n++) sum += Math.abs(Color.green(b[y * 36 + x]) - Color.green(a[(y + dy) * 36 + x]));
+                if (sum / Math.max(1, n) < low) { low = sum / Math.max(1, n); best = dy; }
+              }
+              return best * 8;
+            }
+            // Cuon 1 nac. Tra anh man hinh moi, hoac null neu da het trang / khong chup duoc
+            void step(int id, Consumer<Bitmap> reply) {
+              Bitmap before = lastShot;
               swipeUp();
-              later(id, 1400, () -> down(id, n - 1, end));
+              later(id, 2400, () -> grab(id, bmp -> {
+                if (bmp == null || before == null) { reply.accept(bmp); return; }
+                int d = scrolled(before, bmp);
+                boolean end = d < bmp.getHeight() / 100 && moved(thumb(before), thumb(bmp)) < .05;
+                trace(end ? "Đã hết trang" : "Đã cuộn " + d + " px");
+                reply.accept(end ? null : bmp);
+              }));
             }
-            // Mo app, cuon den trang can thiet roi doc
+            // Cuon tiep den khi thay cai can tim (toi da 8 nac)
+            void hunt(int id, int n, List<Text.Line> lines, java.util.function.Predicate<List<Text.Line>> goal, Consumer<List<Text.Line>> next) {
+              if (lines == null || goal.test(lines) || n >= 8) { next.accept(lines); return; }
+              step(id, bmp -> {
+                if (bmp == null) next.accept(lines);
+                else recognize(id, bmp, more -> hunt(id, n + 1, more, goal, next));
+              });
+            }
+            // Mo app, cuon den khi thay thu can tim roi doc
             void seek(int id, String pkg, int page, java.util.function.Predicate<List<Text.Line>> goal, Consumer<List<Text.Line>> next) {
               look(id, pkg, false, lines -> {
-                if (page == 0 || lines == null) next.accept(lines);
-                else down(id, page, () -> ocr(id, next));
+                if (page == 0) next.accept(lines);
+                else hunt(id, 0, lines, goal, next);
               }, 0, page == 0 ? goal : null);
             }
-            void pages(int id, int max, List<List<Text.Line>> got, Runnable end) {
-              if (max <= 0) { end.run(); return; }
-              while (got.size() <= max) got.add(null);
-              int[] pending = {max};
-              shoot(id, 1, max, got, pending, end);
+            // 3. Doc them cac nac cuon cho den khi moi the deu nam tron trong it nhat 1 anh
+            void pages(int id, int max, List<List<Text.Line>> got, List<org.json.JSONObject> need, Runnable end) {
+              boolean all = true;
+              for (org.json.JSONObject e : need) all &= located(got, e);
+              Runnable finish = () -> {
+                while (got.size() <= max) got.add(null);
+                end.run();
+              };
+              if (all || got.size() > 8 || got.get(0) == null) { finish.run(); return; }
+              step(id, bmp -> {
+                if (bmp == null) finish.run();
+                else recognize(id, bmp, lines -> { got.add(lines); pages(id, max, got, need, end); });
+              });
             }
-            void shoot(int id, int page, int max, List<List<Text.Line>> got, int[] pending, Runnable end) {
-              downWait(id, () -> grab(id, bmp -> {
-                Consumer<List<Text.Line>> store = lines -> {
-                  got.set(page, lines);
-                  if (--pending[0] == 0) end.run();
-                };
-                if (page < max) shoot(id, page + 1, max, got, pending, end);
-                if (bmp == null) store.accept(null); else recognize(id, bmp, store);
-              }));
+            static org.json.JSONObject specOf(org.json.JSONObject e) {
+              try {
+                org.json.JSONObject s = new org.json.JSONObject(e.optString("spec", "{}"));
+                return s.optString("sig").isEmpty() && s.optString("anchor").isEmpty() ? null : s;
+              } catch (org.json.JSONException x) { return null; }
+            }
+            // Thay duoc diem moc (ten the / mau hinh) va khung hien du tren man hinh
+            static boolean whole(List<Text.Line> shot, org.json.JSONObject s) {
+              if (shot == null) return false;
+              Rect b = area(shot, s);
+              return b != null && b.top >= 0 && (!(shot instanceof Shot) || b.bottom <= ((Shot) shot).bmp.getHeight() * 98 / 100);
+            }
+            static boolean located(List<List<Text.Line>> got, org.json.JSONObject e) {
+              org.json.JSONObject s = specOf(e);
+              // khong co diem moc: chi con cach dua vao so trang luc lay the
+              if (s == null) return got.size() > e.optInt("page");
+              for (List<Text.Line> shot : got) if (whole(shot, s)) return true;
+              return false;
+            }
+            static List<Text.Line> pick(List<List<Text.Line>> got, org.json.JSONObject s, int page) {
+              List<Text.Line> first = page < got.size() ? got.get(page) : null;
+              if ((s.optString("sig").isEmpty() && s.optString("anchor").isEmpty()) || whole(first, s)) return first;
+              for (List<Text.Line> other : got) if (whole(other, s)) return other;
+              for (List<Text.Line> other : got) if (other != null && area(other, s) != null) return other;
+              return first;
+            }
+            // 4. Sua the: mo lai app, cuon qua cac trang da luu roi chup trang moi, giu nguyen the cu
+            boolean extending;
+            void extend(String pkg, List<org.json.JSONObject> picked) {
+              int saved = 0;
+              while (saved < 19 && shotFile(pkg, saved + 1).exists()) saved++;
+              final int last = saved;
+              final int id = run;
+              look(id, pkg, false, lines -> {
+                if (lines == null) {
+                  android.widget.Toast.makeText(this, "Không mở được app" + why, 1).show();
+                  showShot(pkg, last, picked);
+                  return;
+                }
+                advance(id, last + 1, pkg, last, picked);
+              });
+            }
+            void advance(int id, int left, String pkg, int last, List<org.json.JSONObject> picked) {
+              if (left <= 0) {
+                again = false;
+                keepOld = true;
+                extending = true;
+                later(id, 500, () -> snap(pkg, last + 1, picked));
+                return;
+              }
+              step(id, bmp -> {
+                if (bmp != null) { advance(id, left - 1, pkg, last, picked); return; }
+                android.widget.Toast.makeText(this, "Đã đến cuối trang, không còn gì để lấy thêm", 1).show();
+                showShot(pkg, last, picked);
+              });
             }
             // Cac buoc dan duong chi so sanh anh thu nho (khong OCR): doi man hinh doi roi on dinh moi bam tiep
             static class Watch { int[] base, last, at; int calm; boolean changed; long t0 = System.currentTimeMillis(); }
@@ -3063,7 +3156,7 @@ jobs:
               android.widget.FrameLayout root = new android.widget.FrameLayout(this);
               root.addView(image);
               android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
-              String[] labels = {"Hủy", "Hoàn tác", again ? "Trang sau" : "Cuộn ↓", "Xong"};
+              String[] labels = again ? new String[] {"Hủy", "Hoàn tác", "Trang sau", "Xong", "Lấy thêm ↓"} : new String[] {"Hủy", "Hoàn tác", "Cuộn ↓", "Xong"};
               for (int i = 0; i < labels.length; i++) {
                 final int n = i;
                 android.widget.Button b = new android.widget.Button(this);
@@ -3075,14 +3168,18 @@ jobs:
                   } else if (n == 2 && again) {
                     endRecord();
                     showShot(pkg, shotFile(pkg, page + 1).exists() ? page + 1 : 0, picked);
-                  } else if (n == 0 && again) {
+                  } else if (n == 4) {
+                    endRecord();
+                    extend(pkg, picked);
+                  } else if (n == 0 && (again || extending)) {
+                    extending = false;
                     endRecord();
                     startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                   } else if (n == 2) {
                     endRecord();
                     h.postDelayed(this::swipeUp, 400);
-                    h.postDelayed(() -> snap(pkg, page + 1, picked), 2600);
-                  } else done(pkg, n == 0 ? new ArrayList<>() : picked);
+                    h.postDelayed(() -> snap(pkg, page + 1, picked), 2900);
+                  } else { extending = false; done(pkg, n == 0 ? new ArrayList<>() : picked); }
                 });
                 bar.addView(b, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
               }
@@ -3811,9 +3908,8 @@ jobs:
                   
                   try {
                     org.json.JSONObject s = new org.json.JSONObject(r.optString("spec"));
-                    // The bi day sang trang cuon khac: tim o cac trang con lai
-                    if ((s.has("sig") || !s.optString("anchor").isEmpty()) && (page == null || area(page, s) == null))
-                      for (List<Text.Line> other : got) if (other != null && area(other, s) != null) { page = other; break; }
+                    // The co the nam o nac cuon khac luc lay: chon anh thay tron the
+                    page = pick(got, s, r.optInt("page"));
                     if (page == null) return Double.NaN;
                     String unit = r.optString("unit"), op = r.optString("op");
                     if (unit.equals("bảng")) {
@@ -3848,7 +3944,9 @@ jobs:
                 }
               int page = r.optInt("page");
               if (page >= got.size() || Double.isNaN(fresh(got.get(0)))) return Double.NaN;
-              return value(got.get(page), r.optString("src"), r.optString("unit"));
+              double v = value(got.get(page), r.optString("src"), r.optString("unit"));
+              for (List<Text.Line> other : got) if (Double.isNaN(v) && other != null) v = value(other, r.optString("src"), r.optString("unit"));
+              return v;
             }
             // NaN neu man hinh ghi thoi gian cu hon 15 phut
             static double fresh(List<Text.Line> lines) {
@@ -3973,7 +4071,10 @@ jobs:
                 for (int j = 0; j < cards.length(); j++) max = Math.max(max, cards.optJSONObject(j).optInt("page"));
                 List<List<Text.Line>> got = new ArrayList<>();
                 got.add(first);
-                pages(id, max, got, () -> {
+                List<org.json.JSONObject> need = new ArrayList<>();
+                for (int j = 0; j < rules.length(); j++) if (!timeOnly(rules.optJSONObject(j)) && !CLOCK.equals(rules.optJSONObject(j).optString("src"))) need.add(rules.optJSONObject(j));
+                for (int j = 0; j < cards.length(); j++) need.add(cards.optJSONObject(j));
+                pages(id, max, got, need, () -> {
                   org.json.JSONObject vals = new org.json.JSONObject();
                   for (int j = 0; j < cards.length(); j++) {
                     org.json.JSONObject cd = cards.optJSONObject(j);
@@ -3982,7 +4083,7 @@ jobs:
                           .put("unit", cd.optString("unit")).put("page", cd.optInt("page")).put("tpl", cd.optString("tpl")).putOpt("spec", cd.opt("spec")));
                       String unit = cd.optString("unit");
                                   vals.put(cd.optString("name"), Double.isNaN(v) ? "không đọc được" : unit.equals("bảng") ? "đã thấy bảng" : unit.equals("icon") ? "có icon"
-                                      : unit.equals("chữ") || unit.equals("trạng thái") ? textAt(got.get(cd.optInt("page")), new org.json.JSONObject(cd.optString("spec"))) : v + unit);
+                                      : unit.equals("chữ") || unit.equals("trạng thái") ? textAt(pick(got, new org.json.JSONObject(cd.optString("spec")), cd.optInt("page")), new org.json.JSONObject(cd.optString("spec"))) : v + unit);
                     } catch (org.json.JSONException e) {}
                   }
                   prefs().edit().putString("vals:" + o.optString("gid", "i" + i), vals.toString()).apply();
@@ -4117,13 +4218,14 @@ jobs:
                   return true;
                 }, next);
               };
-              if (!pkg.equals(openPkg) || page < openPage || !showing(pkg)) { fresh.run(); return; }
-              int more = page - openPage;
-              openPage = page;
-              down(id, more, () -> ocr(id, lines -> {
-                for (Job j : jobs) if (device(lines, j.dev) != null) { next.accept(lines); return; }
-                fresh.run();
-              }));
+              if (!pkg.equals(openPkg) || page != openPage || !showing(pkg)) { fresh.run(); return; }
+              // dang o dung app: thay du tren man hinh thi dung luon, khong thi mo lai va cuon tim
+              ocr(id, lines -> {
+                boolean all = lines != null;
+                for (Job j : jobs) all = all && device(lines, j.dev) != null;
+                if (all) next.accept(lines);
+                else fresh.run();
+              });
             }
             // Lay ca lo: cac the cung app, cung trang; doc chung, bam lien tiep, kiem tra chung
             void act(int id, List<Map.Entry<String, int[]>> list, int i, StringBuilder log, long wait) {
@@ -4142,7 +4244,7 @@ jobs:
                 if (same && (edge > 0 ? seenAt >= edge : w == 0 && System.currentTimeMillis() - seenAt < 30 * 60000)) continue;
                 String app = k.substring(0, k.indexOf('|'));
                 if (pkg == null) { pkg = app; page = val[2]; }
-                else if (!pkg.equals(app) || page != val[2]) break;
+                else if (!pkg.equals(app) || page != val[2] || page > 0) break;
                 Job j = new Job();
                 j.k = k;
                 j.dev = k.substring(k.indexOf('|') + 1);
