@@ -4071,10 +4071,10 @@ jobs:
                 for (int j = 0; j < cards.length(); j++) max = Math.max(max, cards.optJSONObject(j).optInt("page"));
                 List<List<Text.Line>> got = new ArrayList<>();
                 got.add(first);
-                List<org.json.JSONObject> need = new ArrayList<>();
-                for (int j = 0; j < rules.length(); j++) if (!timeOnly(rules.optJSONObject(j)) && !CLOCK.equals(rules.optJSONObject(j).optString("src"))) need.add(rules.optJSONObject(j));
-                for (int j = 0; j < cards.length(); j++) need.add(cards.optJSONObject(j));
-                pages(id, max, got, need, () -> {
+                List<org.json.JSONObject> wanted = new ArrayList<>();
+                for (int j = 0; j < rules.length(); j++) if (!timeOnly(rules.optJSONObject(j)) && !CLOCK.equals(rules.optJSONObject(j).optString("src"))) wanted.add(rules.optJSONObject(j));
+                for (int j = 0; j < cards.length(); j++) wanted.add(cards.optJSONObject(j));
+                pages(id, max, got, wanted, () -> {
                   org.json.JSONObject vals = new org.json.JSONObject();
                   for (int j = 0; j < cards.length(); j++) {
                     org.json.JSONObject cd = cards.optJSONObject(j);
