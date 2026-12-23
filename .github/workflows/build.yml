@@ -561,7 +561,9 @@ jobs:
                   JSONObject e = i < 0 ? r : and.optJSONObject(i);
                   node(sides.get(0), titles, labels, a, "s:", e.optString("src"));
                   String from = "s:" + e.optString("src");
-                  links.add(new String[] {from, to, String.valueOf(k), Reader.term(e)});
+                  // lien ket so icon: kem ma mau de ve hinh sau chu
+                  String mark = e.optString("op").endsWith("icon") ? e.optString("std", e.optString("tpl")) : "";
+                  links.add(new String[] {from, to, String.valueOf(k), Reader.term(e), mark});
                   load.merge(from, 1, Integer::sum);
                   load.merge(to, 1, Integer::sum);
                 }
@@ -676,7 +678,22 @@ jobs:
                     c.drawPath(head, pen);
                     // dieu kien dat sat dau mui ten (phia the dich), can phai
                 pen.setTextAlign(android.graphics.Paint.Align.RIGHT);
-                c.drawText(link[3], x2 - 14 * dp, y2 - 4 * dp, pen);
+                android.graphics.Bitmap pic = link[4].isEmpty() ? null : Reader.picture(prefs(), link[4]);
+                float room = pic == null ? 0 : 22 * dp;
+                c.drawText(link[3], x2 - 14 * dp - room, y2 - 4 * dp, pen);
+                if (pic != null) {
+                  // hinh icon ngay sau chu, nen toi de icon mau sang van ro o ca 2 giao dien
+                  String[] v = link[4].split(",");
+                  float iw = Float.parseFloat(v[1]), ih = Float.parseFloat(v[2]), fit = 16 * dp / Math.max(iw, ih);
+                  float cx = x2 - 14 * dp - 9 * dp, cy = y2 - 8 * dp;
+                  pen.setColor(0xFF0C2A3D);
+                  c.drawRoundRect(new android.graphics.RectF(cx - 10 * dp, cy - 10 * dp, cx + 10 * dp, cy + 10 * dp), 4 * dp, 4 * dp, pen);
+                  // mau 0,0,0 (khong luu mau) thi ve trang
+                  if (v[3].equals("0") && v[4].equals("0") && v[5].equals("0")) pen.setColorFilter(new android.graphics.PorterDuffColorFilter(0xFFFFFFFF, android.graphics.PorterDuff.Mode.SRC_IN));
+                  pen.setColor(0xFFFFFFFF);
+                  c.drawBitmap(pic, null, new android.graphics.RectF(cx - iw * fit / 2, cy - ih * fit / 2, cx + iw * fit / 2, cy + ih * fit / 2), pen);
+                  pen.setColorFilter(null);
+                }
                 pen.setTextAlign(android.graphics.Paint.Align.LEFT);
                     wires.add(new float[] {x1, y1, x2, y2, k});
                   }
