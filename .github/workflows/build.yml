@@ -3229,14 +3229,10 @@ jobs:
             static boolean label(String t) { return t.matches(".*\\p{L}{2,}.*") && word(norm(t)) < 0 && !NUM.matcher(t).find(); }
             // OCR an: moi so lieu / trang thai nam trong khung la mot muc
             org.json.JSONObject card(List<Text.Line> lines, Rect box, int page, Bitmap bmp) {
-              List<Text.Line> in = new ArrayList<>();
-              for (Text.Line l : lines) {
-                Rect a = l.getBoundingBox();
-                if (a != null && box.contains(a.centerX(), a.centerY())) in.add(l);
-              }
-              Text.Line title = null, state = null;
-              for (Text.Line l : in) if (word(norm(l.getText())) >= 0) state = l;
-              for (Text.Line l : in) {
+              List<Piece> in = inside(lines, box);
+              Piece title = null, state = null;
+              for (Piece l : in) if (word(norm(l.getText())) >= 0) state = l;
+              for (Piece l : in) {
                 if (!label(l.getText())) continue;
                 int y = l.getBoundingBox().top;
                 if (state != null) {
@@ -3246,24 +3242,24 @@ jobs:
               try {
                 String name = title == null ? "" : title.getText().trim();
                 org.json.JSONArray raw = new org.json.JSONArray();
-                for (Text.Line l : in) {
+                for (Piece l : in) {
                   Rect a = l.getBoundingBox();
                   raw.put(new org.json.JSONObject().put("t", l.getText()).put("l", a.left).put("tp", a.top).put("r", a.right).put("b", a.bottom));
                 }
                 org.json.JSONArray cellWords = new org.json.JSONArray();
-                for (Text.Line l : in)
-                  for (Text.Element e : l.getElements()) {
+                for (Piece l : in)
+                  for (Text.Element e : l.words) {
                     Rect a = e.getBoundingBox();
                     if (a != null) cellWords.put(new org.json.JSONObject().put("t", e.getText()).put("l", a.left).put("tp", a.top).put("r", a.right).put("b", a.bottom));
                   }
                 org.json.JSONObject base = new org.json.JSONObject().put("box", box.flattenToString()).put("anchor", norm(name).trim());
-                if (title != null) base.put("ax", title.getBoundingBox().centerX()).put("ay", title.getBoundingBox().centerY());
+                if (title != null) base.put("ax", title.full.centerX()).put("ay", title.full.centerY());
                 String sig = sign(bmp, box, lines);
                 if (!sig.isEmpty()) base.put("sig", sig);
                 org.json.JSONArray items = new org.json.JSONArray();
                 StringBuilder all = new StringBuilder();
                 Map<String, Integer> count = new HashMap<>();
-                for (Text.Line l : in) {
+                for (Piece l : in) {
                   String text = l.getText().trim();
                   all.append(text).append("; ");
                   if (l == title || text.matches(".*(\\d{4}-\\d\\d|\\d\\d:\\d\\d).*")) continue;
@@ -3288,7 +3284,7 @@ jobs:
                       // nhan la dong chu gan nhat phia tren
                       double near = Double.MAX_VALUE;
                       key = f[1];
-                      for (Text.Line k : in) {
+                      for (Piece k : in) {
                         Rect c = k.getBoundingBox();
                         double d = Math.hypot(c.left - a.left, c.centerY() - a.centerY());
                         if (k != title && label(k.getText()) && c.centerY() < a.centerY() && d < near) { near = d; key = k.getText().trim(); }
@@ -3456,6 +3452,38 @@ jobs:
               seenAt.put(reach + sig, out);
               return out;
             }
+            // Phan cua mot dong chu nam trong khung: chi giu nhung tu co tam trong khung
+            static class Piece {
+              String text;
+              Rect box, full;
+              List<Text.Element> words = new ArrayList<>();
+              String getText() { return text; }
+              Rect getBoundingBox() { return box; }
+            }
+            static List<Piece> inside(List<Text.Line> lines, Rect area) {
+              List<Piece> out = new ArrayList<>();
+              for (Text.Line l : lines) {
+                Rect whole = l.getBoundingBox();
+                if (whole == null) continue;
+                Piece p = new Piece();
+                p.full = whole;
+                Rect union = new Rect();
+                StringBuilder text = new StringBuilder();
+                for (Text.Element e : l.getElements()) {
+                  Rect a = e.getBoundingBox();
+                  if (a == null || !area.contains(a.centerX(), a.centerY())) continue;
+                  p.words.add(e);
+                  union.union(a);
+                  text.append(text.length() > 0 ? " " : "").append(e.getText());
+                }
+                if (p.words.isEmpty()) continue;
+                boolean all = p.words.size() == l.getElements().size();
+                p.text = all ? l.getText() : text.toString();
+                p.box = all ? whole : union;
+                out.add(p);
+              }
+              return out;
+            }
             static Rect area(List<Text.Line> lines, org.json.JSONObject s) {
               Rect b = Rect.unflattenFromString(s.optString("box"));
               String anchor = s.optString("anchor");
@@ -3485,9 +3513,8 @@ jobs:
               if (b == null) return Double.NaN;
               int tx = b.left + s.optInt("rx"), ty = b.top + s.optInt("ry");
               double value = Double.NaN, near = Double.MAX_VALUE;
-              for (Text.Line l : lines) {
+              for (Piece l : inside(lines, b)) {
                 Rect a = l.getBoundingBox();
-                if (a == null || !b.contains(a.centerX(), a.centerY())) continue;
                 double d = Math.hypot(a.centerX() - tx, a.centerY() - ty);
                 if (d > Math.max(60, a.height() * 2.5)) continue;
                 if (unit.equals("trạng thái")) {
@@ -3914,9 +3941,8 @@ jobs:
               if (b == null) return "";
               String out = "";
               double near = Double.MAX_VALUE;
-              for (Text.Line l : lines) {
+              for (Piece l : inside(lines, b)) {
                 Rect a = l.getBoundingBox();
-                if (a == null || !b.contains(a.centerX(), a.centerY())) continue;
                 double d = Math.hypot(a.centerX() - b.left - s.optInt("rx"), a.centerY() - b.top - s.optInt("ry"));
                 if (d < near && d <= Math.max(60, a.height() * 2.5)) { near = d; out = l.getText(); }
               }
