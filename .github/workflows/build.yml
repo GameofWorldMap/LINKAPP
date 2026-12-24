@@ -4252,7 +4252,7 @@ jobs:
                     String k = dv.getKey();
                     boolean timed = false;
                 boolean on = false, off = false, hasOn = false, hasOff = false, bad = false;
-                    boolean senseOn = false, senseOff = false, window = false, inWindow = false, windowOn = false;
+                    boolean senseOn = false, senseOff = false, window = false, inWindow = false;
                     org.json.JSONObject d = new org.json.JSONObject();
                     for (org.json.JSONObject r : dv.getValue()) {
                       double v = value(got, r);
@@ -4268,7 +4268,7 @@ jobs:
                       if (!timeOnly(r)) {
                         senseOn |= hit && r.optInt("act") == 1;
                         senseOff |= hit && r.optInt("act") == 0;
-                        if (r.optString("op").equals("từ")) { window = true; inWindow |= test(r, v); windowOn |= r.optInt("act") == 1; }
+                        if (r.optString("op").equals("từ")) { window = true; inWindow |= test(r, v); }
                       }
                       if (r.optInt("act") == 1) { hasOn = true; on |= hit; timed |= hit && r.optString("op").equals("từ") && !r.has("and"); d = r; }
                       else { hasOff = true; off |= hit; }
@@ -4282,14 +4282,13 @@ jobs:
                     if (!lost || miss >= 2) prefs().edit().putBoolean(sk, session).apply();
                     // 2 = lien ket TAT dat dieu kien: tat ke ca khi bot khong bat
                     int w = off ? 2 : stop ? 0 : session ? 1 : -1;
-                    // Gio ket hop dieu kien khac: het khung thi ep ve trang thai nguoc, tru khi lien ket khac dang yeu cau
+                    // Gio ket hop dieu kien khac: het khung thi chuyen sang TAT, tru khi lien ket khac dang yeu cau
                     if (window && !inWindow) {
                       boolean pure = false;
                       for (org.json.JSONObject r : dv.getValue()) pure |= !r.optString("op").equals("từ");
                       if (!prefs().getBoolean("cout:" + k, false)) {
-                        if (windowOn && !on && !held(k)) w = 2;
-                        else if (!windowOn && !off) w = 1;
-                        if (w == 1 || w == 2) prefs().edit().putInt("cpend:" + k, w == 1 ? 1 : 0).apply();
+                        if (!on && !held(k)) w = 2;
+                        if (w == 2) prefs().edit().putInt("cpend:" + k, 0).apply();
                       } else if (!pure && !on && !off) w = -1; // da chuyen 1 lan: uu tien bat tat bang tay
                     } else if (window) prefs().edit().remove("cout:" + k).remove("cpend:" + k).apply();
                     prefs().edit().putInt("sense:" + k, senseOff ? 2 : senseOn ? 1 : 0).apply();
@@ -4581,9 +4580,8 @@ jobs:
                     int page = e.getValue().get(0).optInt("dpage"), sense = prefs().getInt("sense:" + k, 0);
                     boolean outside = now == 0;
           if (outside) {
-                      // Ngoai khung: nguoc voi trong khung (co khung BAT thi TAT, chi co khung TAT thi BAT)
-                      now = 1;
-                      for (org.json.JSONObject r : e.getValue()) if (r.optInt("act") == 1) now = 2;
+                      // Het khung (khung BAT hay TAT): chuyen sang TAT
+            now = 2;
                       if (now == 2 && sense == 1) continue; // lien ket so lieu dang yeu cau BAT
                     }
                     if (now == 1 && sense == 2) continue; // lien ket so lieu dang yeu cau TAT
