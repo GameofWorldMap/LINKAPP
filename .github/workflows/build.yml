@@ -186,7 +186,7 @@ jobs:
                 prefs().edit().remove("miss:" + g.optString("gid")).remove("due:" + g.optString("gid")).putLong("ok:" + g.optString("gid"), System.currentTimeMillis()).apply();
                 for (int k = 0; k < rs.length(); k++) {
                   String key = rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev");
-                  if (keys.contains(key)) prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).apply();
+                  if (keys.contains(key)) prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).remove("sense:" + key).remove("tcode:" + key).remove("tdue:" + key).remove("cout:" + key).remove("cpend:" + key).apply();
                 }
                 Reader.self.start(0);
                 Reader.self.only = keys;
@@ -378,7 +378,7 @@ jobs:
                 for (int k = 0; k < rs.length(); k++)
                   {
                   String key = rs.optJSONObject(k).optString("pkg") + "|" + rs.optJSONObject(k).optString("dev");
-                  prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).apply();
+                  prefs().edit().remove("seen:" + key).remove("ton:" + key).remove("tpend:" + key).remove("sense:" + key).remove("tcode:" + key).remove("tdue:" + key).remove("cout:" + key).remove("cpend:" + key).apply();
                 }
                 Map<String, Integer> all = new LinkedHashMap<>();
                 JSONArray ts = g.optJSONArray("targets");
@@ -2213,6 +2213,7 @@ jobs:
           long d = (r.optInt(edge) * 60000L - now + 86400000L) % 86400000L;
           if (d > 0) best = Math.min(best, d + 1000);
                     }
+                  if (code(e.getValue()) != 0) best = Math.min(best, Math.max(30000, prefs().getLong("tdue:" + e.getKey(), 0) - System.currentTimeMillis()));
                   // Lan truoc chua thao tac duoc: thu lai sau 5 phut
                   if (prefs().contains("tpend:" + e.getKey())) best = Math.min(best, 300000L);
                 }
@@ -4129,9 +4130,10 @@ jobs:
                   for (Map.Entry<String, int[]> tw : timeWants().entrySet()) {
                     if (only != null && !only.contains(tw.getKey())) continue;
                     int code = tw.getValue()[0];
+                    prefs().edit().putLong("tdue:" + tw.getKey(), System.currentTimeMillis() + everyMs(tw.getKey())).putInt("tcode:" + tw.getKey(), prefs().getBoolean("tout:" + tw.getKey(), false) ? code + 10 : code).apply();
                     prefs().edit().putInt("tpend:" + tw.getKey(), code).remove("seen:" + tw.getKey()).apply();
                     want.put(tw.getKey(), new int[] {code, tw.getValue()[1], tw.getValue()[2]});
-                    log.append("\n→ ").append(tw.getKey().substring(tw.getKey().indexOf('|') + 1)).append(code == 1 ? ": đến giờ BẬT" : ": đến giờ TẮT");
+                    log.append("\n→ ").append(tw.getKey().substring(tw.getKey().indexOf('|') + 1)).append(code == 1 ? ": theo giờ BẬT" : ": theo giờ TẮT");
                   }
                   if (only != null) { want.keySet().retainAll(only); only = null; }
                   if (survey != null) for (Map.Entry<String, Integer> s : survey.entrySet()) want.putIfAbsent(s.getKey(), new int[] {-1, 0, s.getValue()});
@@ -4224,6 +4226,7 @@ jobs:
                     String k = dv.getKey();
                     boolean timed = false;
                 boolean on = false, off = false, hasOn = false, hasOff = false, bad = false;
+                    boolean senseOn = false, senseOff = false, window = false, inWindow = false, windowOn = false;
                     org.json.JSONObject d = new org.json.JSONObject();
                     for (org.json.JSONObject r : dv.getValue()) {
                       double v = value(got, r);
@@ -4235,6 +4238,11 @@ jobs:
                         double x = value(got, e);
                         if (Double.isNaN(x)) bad = true;
                         hit &= test(e, x);
+                      }
+                      if (!timeOnly(r)) {
+                        senseOn |= hit && r.optInt("act") == 1;
+                        senseOff |= hit && r.optInt("act") == 0;
+                        if (r.optString("op").equals("từ")) { window = true; inWindow |= test(r, v); windowOn |= r.optInt("act") == 1; }
                       }
                       if (r.optInt("act") == 1) { hasOn = true; on |= hit; timed |= hit && r.optString("op").equals("từ") && !r.has("and"); d = r; }
                       else { hasOff = true; off |= hit; }
@@ -4248,6 +4256,17 @@ jobs:
                     if (!lost || miss >= 2) prefs().edit().putBoolean(sk, session).apply();
                     // 2 = lien ket TAT dat dieu kien: tat ke ca khi bot khong bat
                     int w = off ? 2 : stop ? 0 : session ? 1 : -1;
+                    // Gio ket hop dieu kien khac: het khung thi ep ve trang thai nguoc, tru khi lien ket khac dang yeu cau
+                    if (window && !inWindow) {
+                      boolean pure = false;
+                      for (org.json.JSONObject r : dv.getValue()) pure |= !r.optString("op").equals("từ");
+                      if (!prefs().getBoolean("cout:" + k, false)) {
+                        if (windowOn && !on && !held(k)) w = 2;
+                        else if (!windowOn && !off) w = 1;
+                        if (w == 1 || w == 2) prefs().edit().putInt("cpend:" + k, w == 1 ? 1 : 0).apply();
+                      } else if (!pure && !on && !off) w = -1; // da chuyen 1 lan: uu tien bat tat bang tay
+                    } else if (window) prefs().edit().remove("cout:" + k).remove("cpend:" + k).apply();
+                    prefs().edit().putInt("sense:" + k, senseOff ? 2 : senseOn ? 1 : 0).apply();
                     if (w == 1) {
                       if (pump > 0 && mine && now + 30000 >= since + pump) {
                         w = 0;
@@ -4265,7 +4284,7 @@ jobs:
               if (w == 0 && held(k)) w = -1; // dang trong khung gio thi khong tat
               int[] old = want.get(k);
                     int delay = o.optInt("delay", 10);
-                    if (old == null || w == 2 || (w == 0 && old[0] != 2) || (w == 1 && old[0] == -1)) want.put(k, new int[] {w, delay, dv.getValue().get(0).optInt("dpage")});
+                    if (!dv.getValue().stream().allMatch(Reader::timeOnly) && (old == null || w == 2 || (w == 0 && old[0] != 2) || (w == 1 && old[0] == -1))) want.put(k, new int[] {w, delay, dv.getValue().get(0).optInt("dpage")});
                   // Thuc day som khi den gio bat/tat
                   long due = 0;
                   if (mine) {
@@ -4331,8 +4350,8 @@ jobs:
                 if (!control && !(survey != null && survey.containsKey(k))) continue;
                 long edge = lastEdge(k), seenAt = prefs().getLong("seenAt:" + k, 0);
                 boolean same = prefs().getInt("seen:" + k, -1) == w && !(survey != null && survey.containsKey(k));
-                // Lien ket co gio: da xac nhan sau bien gan nhat thi chi mo lai khi lenh doi hoac qua bien moi
-                if (same && (edge > 0 ? seenAt >= edge : w == 0 && System.currentTimeMillis() - seenAt < 30 * 60000)) continue;
+                // Dung dieu kien: moi chu ky deu kiem tra va kich hoat. Khong thoa: da xac nhan roi thi bo qua
+                if (same && raw == 0 && (edge > 0 ? seenAt >= edge : System.currentTimeMillis() - seenAt < 30 * 60000)) continue;
                 String app = k.substring(0, k.indexOf('|'));
                 if (pkg == null) { pkg = app; page = val[2]; }
                 else if (!pkg.equals(app) || page != val[2] || page > 0) break;
@@ -4532,18 +4551,39 @@ jobs:
                 Map<String, int[]> out = new LinkedHashMap<>();
                 for (Map.Entry<String, List<org.json.JSONObject>> e : timeRules().entrySet()) {
                   String k = e.getKey();
-                  int now = code(e.getValue()), last = prefs().getInt("ton:" + k, 0);
-                  int page = e.getValue().get(0).optInt("dpage");
-                  if (now == 0 && last != 0) {
-                    // Het khung: tat 1 lan, tru khi lien ket so lieu dang giu thiet bi bat
-                    if (last == 1 && !prefs().getBoolean("met:" + k, false)) out.put(k, new int[] {2, 3, page});
-                    else if (last == 1) prefs().edit().putBoolean("met:" + k, false).putInt("ton:" + k, 0).apply();
-                    else prefs().edit().putInt("ton:" + k, 0).apply();
-                  } else if (now != 0 && now != last) out.put(k, new int[] {now, 3, page});
-                }
+                  int now = code(e.getValue());
+                    int page = e.getValue().get(0).optInt("dpage"), sense = prefs().getInt("sense:" + k, 0);
+                    boolean outside = now == 0;
+          if (outside) {
+                      // Ngoai khung: nguoc voi trong khung (co khung BAT thi TAT, chi co khung TAT thi BAT)
+                      now = 1;
+                      for (org.json.JSONObject r : e.getValue()) if (r.optInt("act") == 1) now = 2;
+                      if (now == 2 && sense == 1) continue; // lien ket so lieu dang yeu cau BAT
+                    }
+                    if (now == 1 && sense == 2) continue; // lien ket so lieu dang yeu cau TAT
+                    prefs().edit().putBoolean("tout:" + k, outside).apply();
+          if (prefs().getInt("tcode:" + k, 0) != (outside ? now + 10 : now) || prefs().contains("tpend:" + k)
+              || !outside && System.currentTimeMillis() + 20000 >= prefs().getLong("tdue:" + k, 0))
+                      out.put(k, new int[] {now, 3, page});
+                  }
                 return out;
               }
+              // Chu ky (ms) cua lien ket chi theo gio: lay nhom quet day nhat co thiet bi do
+              long everyMs(String k) {
+                int best = 360;
+                org.json.JSONArray g = saved();
+                for (int i = 0; i < g.length(); i++) {
+                  org.json.JSONObject o = g.optJSONObject(i);
+                  org.json.JSONArray r = o.optJSONArray("rules");
+                  for (int j = 0; o.optBoolean("active", true) && r != null && j < r.length(); j++) {
+                    org.json.JSONObject x = r.optJSONObject(j);
+                    if (timeOnly(x) && k.equals(x.optString("pkg") + "|" + x.optString("dev"))) best = Math.min(best, Math.max(2, o.optInt("every", 5)));
+                  }
+                }
+                return best * 60000L;
+              }
               void seen(String k, int w) {
+                if (prefs().getInt("cpend:" + k, -1) == w) prefs().edit().putBoolean("cout:" + k, true).remove("cpend:" + k).apply();
                 int code = prefs().getInt("tpend:" + k, -1);
                 if (code >= 0 && (w == 1) == (code == 1))
                   prefs().edit().putInt("ton:" + k, w == 1 ? 1 : held(k) || code == 2 && code(timeRules().getOrDefault(k, new ArrayList<>())) == 2 ? 2 : 0)
