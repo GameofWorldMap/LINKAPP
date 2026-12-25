@@ -4358,19 +4358,26 @@ jobs:
               Runnable fresh = () -> {
                 openPkg = pkg;
                 openPage = page;
-                seek(id, pkg, page, l -> {
+                java.util.function.Predicate<List<Text.Line>> goal = l -> {
                   for (Job j : jobs) {
                     Rect r = device(l, j.dev);
                     if (r == null || sense(l, r, j.k) < 0) return false;
                   }
                   return true;
-                }, next);
+                };
+                seek(id, pkg, page, goal, l -> {
+                  if (l != null) { next.accept(l); return; }
+                  // khong chup duoc man hinh app dich: mo lai them 1 lan, ghi ro app nao dang o tren
+                  AccessibilityNodeInfo top = getRootInActiveWindow();
+                  trace("Không đọc được " + pkg + why + " (đang hiện: " + (top == null ? "không rõ" : top.getPackageName()) + "), mở lại");
+                  seek(id, pkg, page, goal, next);
+                });
               };
               if (!pkg.equals(openPkg) || page != openPage || !showing(pkg)) { fresh.run(); return; }
               // dang o dung app: thay du tren man hinh thi dung luon, khong thi mo lai va cuon tim
               ocr(id, lines -> {
                 boolean all = lines != null;
-                for (Job j : jobs) all = all && device(lines, j.dev) != null;
+                for (Job j : jobs) all = all && sense(lines, device(lines, j.dev), j.k) >= 0; // thay ten nhung khuat trang thai thi cuon tiep
                 if (all) next.accept(lines);
                 else fresh.run();
               });
