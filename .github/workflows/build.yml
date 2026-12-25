@@ -2207,6 +2207,9 @@ jobs:
               best = Math.max(30000, best);
                 Calendar c = Calendar.getInstance();
                 long now = c.get(Calendar.HOUR_OF_DAY) * 3600000L + c.get(Calendar.MINUTE) * 60000L + c.get(Calendar.SECOND) * 1000L;
+                // Moc vua troi qua trong luc dang chay chu ky: xu ly ngay, khong doi moc sau
+                for (Map.Entry<String, int[]> w : timeWants().entrySet())
+                  if (prefs().getInt("tpend:" + w.getKey(), -1) != w.getValue()[0]) best = Math.min(best, 30000);
                 for (Map.Entry<String, List<org.json.JSONObject>> e : timeRules().entrySet()) {
                   for (org.json.JSONObject r : e.getValue())
                     for (String edge : new String[] {"val", "to"}) {
@@ -4570,14 +4573,28 @@ jobs:
               // Sua lien ket theo gio: dat lai moc de lan sau tu bat (trong khung) hoac tat (ngoai khung), khong can doc nguon
                 void retime(String k) {
                   int now = code(timeRules().getOrDefault(k, new ArrayList<>()));
-                  prefs().edit().putInt("ton:" + k, now == 0 ? 1 : 0).remove("tpend:" + k).remove("seen:" + k).apply();
+                  prefs().edit().putInt("ton:" + k, now == 0 ? 1 : 0).remove("tpend:" + k).remove("seen:" + k).remove("tcode:" + k).remove("tdue:" + k).apply();
                 }
+            // Con lien ket so lieu dang chay cho thiet bi nay khong
+            boolean sensed(String k) {
+              org.json.JSONArray g = saved();
+              for (int i = 0; i < g.length(); i++) {
+                org.json.JSONObject o = g.optJSONObject(i);
+                if (!usable(o)) continue;
+                org.json.JSONArray r = o.optJSONArray("rules");
+                for (int j = 0; j < r.length(); j++) {
+                  org.json.JSONObject x = r.optJSONObject(j);
+                  if (!timeOnly(x) && k.equals(x.optString("pkg") + "|" + x.optString("dev"))) return true;
+                }
+              }
+              return false;
+            }
                 Map<String, int[]> timeWants() {
                 Map<String, int[]> out = new LinkedHashMap<>();
                 for (Map.Entry<String, List<org.json.JSONObject>> e : timeRules().entrySet()) {
                   String k = e.getKey();
                   int now = code(e.getValue());
-                    int page = e.getValue().get(0).optInt("dpage"), sense = prefs().getInt("sense:" + k, 0);
+                    int page = e.getValue().get(0).optInt("dpage"), sense = sensed(k) ? prefs().getInt("sense:" + k, 0) : 0;
                     boolean outside = now == 0;
           if (outside) {
                       // Het khung (khung BAT hay TAT): chuyen sang TAT
