@@ -610,7 +610,8 @@ jobs:
                       pen.setStyle(android.graphics.Paint.Style.FILL);
                       // Xanh dac: bat theo lien ket. Vien xanh: bat tay. Vang: lien ket yeu cau bat nhung the chua bat
                       if (right) {
-                        boolean want = running && prefs().getBoolean("met:" + key, false), lit = prefs().getInt("seen:" + key, -1) == 1;
+                        // dau met co the con sot lai sau khi xoa / sua lien ket: chi tinh khi lien ket con hieu luc
+                        boolean want = running && prefs().getBoolean("met:" + key, false) && (Reader.self.sensed(key) || Reader.self.held(key)), lit = prefs().getInt("seen:" + key, -1) == 1;
                         if (want) {
                           pen.setColor(lit ? (space() ? 0xFF17633A : 0xFFC8E6C9) : (space() ? 0xFF6B4E00 : 0xFFFFE0B2));
                           c.drawRect(x, row[0], x + wide, row[1], pen);
